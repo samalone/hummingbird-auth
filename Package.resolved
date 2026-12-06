@@ -1,5 +1,5 @@
 {
-  "originHash" : "040f90850956366065941ba18322f207979c25364b674de10165ea1d5eb98d38",
+  "originHash" : "a4d5e9c4d8cb1d0c578e1723586ec4bbd340c47bb4c5cab599f4b751577e5a38",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -134,6 +134,15 @@
       "state" : {
         "revision" : "b601256eab081c0f92f059e12818ac1d4f178ff7",
         "version" : "1.3.0"
+      }
+    },
+    {
+      "identity" : "swift-cbor",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/brokenhandsio/swift-cbor.git",
+      "state" : {
+        "revision" : "bf0addcfeb59d5e49c519ca6c6bbabb8f47a1b92",
+        "version" : "1.0.0-rc.1"
       }
     },
     {
@@ -299,20 +308,12 @@
       }
     },
     {
-      "identity" : "swiftcbor",
+      "identity" : "swift-webauthn",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/unrelentingtech/SwiftCBOR.git",
+      "location" : "https://github.com/edgewoodsailing/swift-webauthn.git",
       "state" : {
-        "revision" : "fd929a6d8f7651ce0f63fc99397fd5762358cc29",
-        "version" : "0.6.0"
-      }
-    },
-    {
-      "identity" : "webauthn-swift",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/swift-server/webauthn-swift.git",
-      "state" : {
-        "revision" : "b55c39fa6e1d3fdbd044a36f4a39ebf3a518ea70"
+        "revision" : "eaee642270f37e00444b493528cf88b85aa6f72b",
+        "version" : "1.0.0-beta.4-edgewood.1"
       }
     }
   ],
