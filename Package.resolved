@@ -1,5 +1,5 @@
 {
-  "originHash" : "a4d5e9c4d8cb1d0c578e1723586ec4bbd340c47bb4c5cab599f4b751577e5a38",
+  "originHash" : "88bc00827ba196d3234d21fc33186f6cc5a1fe7d5d8a915e74ccc952e985da6d",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -312,8 +312,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/edgewoodsailing/swift-webauthn.git",
       "state" : {
-        "revision" : "eaee642270f37e00444b493528cf88b85aa6f72b",
-        "version" : "1.0.0-beta.4-edgewood.1"
+        "revision" : "c67f08e3a29433ca06fa84067db74635a26c1937",
+        "version" : "1.0.0-beta.4-edgewood.3"
       }
     }
   ],
