@@ -29,7 +29,7 @@ let package = Package(
         // swift-crypto provides a portable CSPRNG (wraps SecRandomCopyBytes
         // on Apple, getrandom(2)/urandom on Linux) so the same code builds
         // for macOS dev and Linux containers.
-        .package(url: "https://github.com/apple/swift-crypto.git", "2.0.0"..<"5.0.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", "2.0.0"..<"6.0.0"),
     ],
     targets: [
         // Layer 1: Protocols, configuration, view models, and plain DTOs.
