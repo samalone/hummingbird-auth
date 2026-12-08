@@ -18,9 +18,11 @@ let package = Package(
         .package(url: "https://github.com/hummingbird-project/hummingbird-fluent.git", from: "2.0.0"),
         // The edgewoodsailing fork of brokenhandsio/swift-webauthn, pinned to an exact
         // fork tag. Fixes go upstream as PRs; the fork carries them if upstream is slow.
-        // `1.0.0-beta.4-edgewood.1` is identical to upstream 1.0.0-beta.4, which needs
-        // swift-tools 6.3 to build.
-        .package(url: "https://github.com/edgewoodsailing/swift-webauthn.git", exact: "1.0.0-beta.4-edgewood.1"),
+        // The fork is based on upstream 1.0.0-beta.4, which needs swift-tools 6.3 to build.
+        // `edgewood.3` leaves RS1 (SHA-1) out of the default algorithm lists, exposes the
+        // credential's COSE algorithm, and adds a per-call `allowedAlgorithms` policy to
+        // `finishAuthentication`.
+        .package(url: "https://github.com/edgewoodsailing/swift-webauthn.git", exact: "1.0.0-beta.4-edgewood.3"),
         .package(url: "https://github.com/samalone/Plot.git", branch: "samalone/all-fixes"),
         .package(url: "https://github.com/samalone/plot-htmx.git", branch: "main"),
         .package(url: "https://github.com/vapor/fluent-sqlite-driver.git", from: "4.0.0"),
