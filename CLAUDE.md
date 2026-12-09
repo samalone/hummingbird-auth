@@ -34,6 +34,9 @@ The session cookie name is fixed as `hb-auth` (see `SessionConfiguration.cookieN
 ### Masquerade
 `SessionMiddleware` populates `context.masqueradingAs` and `context.realUserID` from the session's masquerade fields. `AdminContext` allows access when `realUserID != nil` (the real user started as admin). `AuthenticatedContext` passes masquerade state through from the parent context.
 
+### Registration Is Verify-Then-Write
+`finish-registration` verifies the passkey (`PasskeyService.verifyRegistration`) before it writes anything, then creates the user, consumes the invitation and stores the passkey in one transaction (`completeRegistration` in `AuthRouteInstaller.swift`). A failed or forged registration therefore leaves no user row and does not use up the invitation. `InvitationService.consumeInvitation` is a conditional `UPDATE`, so a registration that loses a race for an invitation is rolled back. An existing account with no passkey can only be adopted through an invitation addressed to its email.
+
 ### Base64URL Normalization
 WebAuthn libraries inconsistently use standard base64 and base64url. All credential IDs and challenges are normalized to base64url via `normalizeToBase64URL()` in `Utilities.swift` before storage. See the `feedback_base64_normalization` memory for context.
 

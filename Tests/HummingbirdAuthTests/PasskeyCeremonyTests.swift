@@ -343,6 +343,7 @@ struct PasskeyRegistrationTests {
             #expect(!establishesSession(response))
             #expect(try await app.credentialCount() == 0)
             #expect(try await app.sessionCount() == 0)
+            #expect(try await app.userCount() == 0)
         }
     }
 
@@ -385,6 +386,221 @@ struct PasskeyRegistrationTests {
             #expect(response.status == .conflict)
             #expect(try await app.credentialCount() == 1)
             #expect(try await app.user(email: "ada@example.com")?.displayName == "Ada")
+        }
+    }
+}
+
+// MARK: - Registration is all-or-nothing
+
+/// A registration writes its user, its passkey and the invitation's
+/// consumption together or not at all, and only after the passkey has been
+/// verified.
+@Suite("Passkey registration is all-or-nothing")
+struct PasskeyRegistrationAtomicityTests {
+
+    @Test("A registration that fails verification leaves nothing behind, and can be retried")
+    func failedVerificationLeavesNothing() async throws {
+        try await withPasskeyApp { app in
+            let invitation = try await app.createInvitation()
+            let challenge = try await app.registrationChallenge(email: "ada@example.com", token: invitation.token)
+            let failed = try await app.finishRegistration(
+                challenge: challenge,
+                credentialJSON: SoftwareAuthenticator().registrationCredentialJSON(
+                    challenge: challenge, origin: "https://evil.example"))
+            #expect(!establishesSession(failed))
+
+            #expect(try await app.userCount() == 0)
+            #expect(try await app.credentialCount() == 0)
+            #expect(try await Invitation.find(invitation.requireID(), on: app.db)?.consumedAt == nil)
+
+            // The same invitation still works, and the first user to really
+            // register is the one who becomes admin.
+            let authenticator = SoftwareAuthenticator()
+            let retry = try await app.registrationChallenge(email: "ada@example.com", token: invitation.token)
+            let response = try await app.finishRegistration(
+                challenge: retry, credentialJSON: authenticator.registrationCredentialJSON(challenge: retry))
+            #expect(establishesSession(response))
+            #expect(try await app.user(email: "ada@example.com")?.isAdmin == true)
+            #expect(try await app.userCount() == 1)
+        }
+    }
+
+    @Test("A failed registration does not alter an existing account")
+    func failedVerificationLeavesExistingAccountAlone() async throws {
+        try await withPasskeyApp { app in
+            try await TestUser(displayName: "Grace", email: "grace@example.com").save(on: app.db)
+            let invitation = try await app.createInvitation(email: "grace@example.com")
+            let challenge = try await app.registrationChallenge(
+                email: "grace@example.com", displayName: "Mallory", token: invitation.token)
+
+            let failed = try await app.finishRegistration(
+                challenge: challenge,
+                credentialJSON: SoftwareAuthenticator().registrationCredentialJSON(
+                    challenge: challenge, origin: "https://evil.example"))
+            #expect(!establishesSession(failed))
+            #expect(try await app.user(email: "grace@example.com")?.displayName == "Grace")
+            #expect(try await Invitation.find(invitation.requireID(), on: app.db)?.consumedAt == nil)
+        }
+    }
+
+    @Test("An open invitation cannot adopt an existing account that has no passkey")
+    func openInvitationCannotAdoptAccount() async throws {
+        try await withPasskeyApp { app in
+            let existing = TestUser(email: "grace@example.com", displayName: "Grace", isAdmin: true)
+            try await existing.save(on: app.db)
+
+            let invitation = try await app.createInvitation()
+            let challenge = try await app.registrationChallenge(
+                email: "grace@example.com", displayName: "Mallory", token: invitation.token)
+            let response = try await app.finishRegistration(
+                challenge: challenge,
+                credentialJSON: SoftwareAuthenticator().registrationCredentialJSON(challenge: challenge))
+
+            #expect(response.status == .conflict)
+            #expect(!establishesSession(response))
+            #expect(try await app.credentialCount() == 0)
+            #expect(try await app.user(email: "grace@example.com")?.displayName == "Grace")
+            #expect(try await Invitation.find(invitation.requireID(), on: app.db)?.consumedAt == nil)
+        }
+    }
+
+    @Test("An invitation addressed to its email can adopt an account that has no passkey")
+    func addressedInvitationAdoptsAccount() async throws {
+        try await withPasskeyApp { app in
+            let existing = TestUser(email: "grace@example.com", displayName: "Grace", isAdmin: true)
+            try await existing.save(on: app.db)
+
+            let authenticator = SoftwareAuthenticator()
+            let invitation = try await app.createInvitation(email: "Grace@Example.com")
+            let challenge = try await app.registrationChallenge(
+                email: "grace@example.com", displayName: "Grace Hopper", token: invitation.token)
+            let response = try await app.finishRegistration(
+                challenge: challenge, credentialJSON: authenticator.registrationCredentialJSON(challenge: challenge))
+            #expect(establishesSession(response))
+
+            let user = try #require(try await app.user(email: "grace@example.com"))
+            #expect(user.id == existing.id)
+            #expect(user.displayName == "Grace Hopper")
+            #expect(user.isAdmin)
+            #expect(try await app.userCount() == 1)
+            #expect(try await app.storedCredential(for: authenticator)?.userID == existing.id)
+        }
+    }
+
+    @Test("An invitation addressed to an account that already has a passkey cannot add another")
+    func addressedInvitationCannotAdoptAccountWithPasskey() async throws {
+        try await withPasskeyApp { app in
+            let original = SoftwareAuthenticator()
+            try await app.register(original, email: "grace@example.com", displayName: "Grace")
+
+            let intruder = SoftwareAuthenticator()
+            let invitation = try await app.createInvitation(email: "grace@example.com")
+            let challenge = try await app.registrationChallenge(
+                email: "grace@example.com", displayName: "Mallory", token: invitation.token)
+            let response = try await app.finishRegistration(
+                challenge: challenge, credentialJSON: intruder.registrationCredentialJSON(challenge: challenge))
+
+            #expect(response.status == .conflict)
+            #expect(try await app.storedCredential(for: intruder) == nil)
+            #expect(try await app.user(email: "grace@example.com")?.displayName == "Grace")
+            #expect(try await Invitation.find(invitation.requireID(), on: app.db)?.consumedAt == nil)
+        }
+    }
+
+    /// The route validates the invitation before it verifies the passkey, so
+    /// two requests can both get past that check. This calls the step that
+    /// follows with an invitation that was consumed in the meantime.
+    @Test("A registration that loses the race for its invitation is rolled back")
+    func losingTheInvitationRaceRollsBack() async throws {
+        try await withPasskeyApp { app in
+            let stale = try await app.createInvitation()
+            // Another registration wins the invitation.
+            let winner = SoftwareAuthenticator()
+            let challenge = try await app.registrationChallenge(email: "winner@example.com", token: stale.token)
+            let won = try await app.finishRegistration(
+                challenge: challenge, credentialJSON: winner.registrationCredentialJSON(challenge: challenge))
+            #expect(establishesSession(won))
+            #expect(stale.consumedAt == nil)  // our copy predates that
+
+            let loser = SoftwareAuthenticator()
+            await #expect(throws: InvitationError.alreadyConsumed) {
+                let _: (user: TestUser, invitation: ConsumedInvitation) = try await completeRegistration(
+                    email: "loser@example.com",
+                    displayName: "Loser",
+                    passkey: VerifiedPasskeyRegistration(
+                        credentialID: loser.credentialIDBase64URL,
+                        publicKey: encodeBase64URL(Data(loser.cosePublicKey)),
+                        signCount: 0,
+                        aaguid: nil),
+                    invitation: stale,
+                    passkeyService: PasskeyService(
+                        db: app.db, logger: app.logger, config: PasskeyTestApp.passkeyConfiguration),
+                    invitationService: InvitationService(db: app.db, logger: app.logger),
+                    db: app.db
+                )
+            }
+
+            #expect(try await app.user(email: "loser@example.com") == nil)
+            #expect(try await app.storedCredential(for: loser) == nil)
+            #expect(try await app.userCount() == 1)
+            let winnerID = try await app.user(email: "winner@example.com")?.id
+            #expect(try await Invitation.find(stale.requireID(), on: app.db)?.consumedByID == winnerID)
+        }
+    }
+
+    @Test("A registration whose passkey cannot be stored is rolled back")
+    func failingToStoreThePasskeyRollsBack() async throws {
+        try await withPasskeyApp { app in
+            let taken = SoftwareAuthenticator()
+            try await app.storeCredential(id: taken.credentialID, cosePublicKey: taken.cosePublicKey)
+            let usersBefore = try await app.userCount()
+            let invitation = try await app.createInvitation()
+
+            // Storing a credential ID that already exists violates its unique
+            // constraint, after the user was saved and the invitation consumed.
+            await #expect(throws: (any Error).self) {
+                let _: (user: TestUser, invitation: ConsumedInvitation) = try await completeRegistration(
+                    email: "ada@example.com",
+                    displayName: "Ada",
+                    passkey: VerifiedPasskeyRegistration(
+                        credentialID: taken.credentialIDBase64URL,
+                        publicKey: encodeBase64URL(Data(taken.cosePublicKey)),
+                        signCount: 0,
+                        aaguid: nil),
+                    invitation: invitation,
+                    passkeyService: PasskeyService(
+                        db: app.db, logger: app.logger, config: PasskeyTestApp.passkeyConfiguration),
+                    invitationService: InvitationService(db: app.db, logger: app.logger),
+                    db: app.db
+                )
+            }
+
+            #expect(try await app.user(email: "ada@example.com") == nil)
+            #expect(try await app.userCount() == usersBefore)
+            #expect(try await app.credentialCount() == 1)
+            #expect(try await Invitation.find(invitation.requireID(), on: app.db)?.consumedAt == nil)
+        }
+    }
+
+    @Test("An invitation can be consumed by only one account")
+    func invitationConsumedOnce() async throws {
+        try await withPasskeyApp { app in
+            let first = TestUser(displayName: "First", email: "first@example.com")
+            let second = TestUser(displayName: "Second", email: "second@example.com")
+            try await first.save(on: app.db)
+            try await second.save(on: app.db)
+            let service = InvitationService(db: app.db, logger: app.logger)
+            let invitation = try await app.createInvitation()
+            // Two copies read before either consumes, as two concurrent requests would hold.
+            let copy = try #require(try await Invitation.find(invitation.requireID(), on: app.db))
+
+            let consumed = try await service.consumeInvitation(invitation, consumedByID: first.requireID())
+            #expect(consumed.consumedByID == first.id)
+
+            await #expect(throws: InvitationError.alreadyConsumed) {
+                try await service.consumeInvitation(copy, consumedByID: second.requireID())
+            }
+            #expect(try await Invitation.find(invitation.requireID(), on: app.db)?.consumedByID == first.id)
         }
     }
 }

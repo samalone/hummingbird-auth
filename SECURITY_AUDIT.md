@@ -60,3 +60,21 @@ Work through these in priority order. Check off each item as fixed.
 - [x] **Logout during masquerade destroyed target user's sessions** — Logout deleted all sessions matching `context.user.id`, which during masquerade is the target user's ID. Fixed: logout now deletes only the current session by filtering on the session token from the cookie.
 
 - [x] **OAuth redirect URIs not validated for format or scheme** — `registerClient()` stored redirect URIs as-is with no validation. Fixed: redirect URIs must be absolute HTTP(S) URLs, must use HTTPS (HTTP allowed only for localhost/127.0.0.1/::1), and must not contain fragments.
+
+## Registration Review — 2026-12-09
+
+Found while moving to swift-webauthn `1.0.0-beta.4-edgewood.4`. Tracked as `hummingbird-auth-dh9`.
+
+### High (fixed)
+
+- [x] **User row written, and first user promoted to admin, before the passkey was verified** — `AuthRouteInstaller.swift` `finish-registration`. The handler created or modified the user and only then verified the attestation, with no transaction. A request with a valid invitation and an invalid passkey left a user row with no passkey (an admin row, on an empty install), did not consume the invitation, and could overwrite the display name of an existing passkey-less account. Fixed: the passkey is verified first (`PasskeyService.verifyRegistration`), and the user, the invitation's consumption and the passkey are then written in one transaction (`completeRegistration`).
+
+- [x] **One invitation could create several accounts** — The invitation was consumed after the user and the passkey were stored, and `consumeInvitation` was a fetch followed by a save, so concurrent registrations on one invitation each kept a working account. This is the "Invitation consumption race condition" above, whose first fix only narrowed the window. Fixed: `consumeInvitation` is one conditional `UPDATE ... WHERE consumed_at IS NULL` inside the registration transaction, and a registration that loses is rolled back.
+
+- [x] **Any invitation could take over an account that had no passkey** — The "reclaim" path let a registration adopt an existing user with the same email and no passkeys, keeping its admin flag and data, whatever invitation was used and without verifying the email. Fixed: only an invitation addressed to that email can adopt such an account. A failed registration no longer leaves one behind, so retries don't need the path.
+
+### Open
+
+- [ ] **Two simultaneous first registrations can both become admin** — The empty-table check and the insert are separate statements, and under READ COMMITTED neither transaction sees the other's uncommitted user. It needs two different invitations used within the same moment on an install with no users. Closing it needs a table lock or an advisory lock, which Fluent does not expose portably. Tracked as `hummingbird-auth-6m2`.
+
+- [ ] **OAuth authorization codes are consumed by fetch-then-save** — `OAuthService.swift` `exchangeCodeForToken`. Same pattern as the invitation race: two concurrent exchanges of one code can both read it as unconsumed. The "Auth code replay via TOCTOU race" item above is marked fixed but is not atomic. Tracked as `hummingbird-auth-7w1`.

@@ -11,6 +11,17 @@ public enum PasskeyError: Error, Sendable {
     case invalidChallenge
 }
 
+/// A passkey whose registration response has been verified but which has not
+/// been stored yet. The fields are in the form `PasskeyCredential` stores them.
+public struct VerifiedPasskeyRegistration: Sendable {
+    /// The credential ID, base64url encoded.
+    public let credentialID: String
+    /// The COSE public key, base64url encoded.
+    public let publicKey: String
+    public let signCount: Int64
+    public let aaguid: String?
+}
+
 /// Manages WebAuthn passkey registration and authentication ceremonies.
 public struct PasskeyService: Sendable {
     private let webAuthn: WebAuthnManager
@@ -70,12 +81,15 @@ public struct PasskeyService: Sendable {
         return options
     }
 
-    public func finishRegistration(
-        userID: UUID,
-        name: String,
+    /// Verify a registration response without storing anything.
+    ///
+    /// Callers that create a user for the new passkey should verify first and
+    /// write afterwards, so that a response that fails verification leaves
+    /// nothing behind. Pass the result to ``storeCredential(_:userID:name:on:)``.
+    public func verifyRegistration(
         challenge: [UInt8],
         credentialCreationData: RegistrationCredential
-    ) async throws -> PasskeyCredential {
+    ) async throws -> VerifiedPasskeyRegistration {
         let credential = try await webAuthn.finishRegistration(
             challenge: challenge,
             credentialCreationData: credentialCreationData,
@@ -87,17 +101,49 @@ public struct PasskeyService: Sendable {
             }
         )
 
-        let stored = PasskeyCredential(
-            userID: userID,
-            name: name,
+        return VerifiedPasskeyRegistration(
             credentialID: normalizeToBase64URL(credential.id),
             publicKey: encodeBase64URL(Data(credential.publicKey)),
             signCount: Int64(credential.signCount),
-            transports: nil,
             aaguid: credential.aaguid.map { String(describing: $0) }
         )
-        try await stored.save(on: db)
+    }
+
+    /// Store a verified passkey for a user.
+    ///
+    /// - Parameter database: The database to write to. Pass a transaction to
+    ///   store the passkey together with other changes; defaults to the
+    ///   service's own database.
+    @discardableResult
+    public func storeCredential(
+        _ verified: VerifiedPasskeyRegistration,
+        userID: UUID,
+        name: String,
+        on database: (any Database)? = nil
+    ) async throws -> PasskeyCredential {
+        let stored = PasskeyCredential(
+            userID: userID,
+            name: name,
+            credentialID: verified.credentialID,
+            publicKey: verified.publicKey,
+            signCount: verified.signCount,
+            transports: nil,
+            aaguid: verified.aaguid
+        )
+        try await stored.save(on: database ?? db)
         return stored
+    }
+
+    /// Verify a registration response and store the passkey for an existing user.
+    public func finishRegistration(
+        userID: UUID,
+        name: String,
+        challenge: [UInt8],
+        credentialCreationData: RegistrationCredential
+    ) async throws -> PasskeyCredential {
+        let verified = try await verifyRegistration(
+            challenge: challenge, credentialCreationData: credentialCreationData)
+        return try await storeCredential(verified, userID: userID, name: name)
     }
 
     // MARK: - Authentication
