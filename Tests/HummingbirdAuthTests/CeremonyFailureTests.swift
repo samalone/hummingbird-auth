@@ -198,6 +198,21 @@ struct CeremonyFailureTests {
         #expect(reasons == ["CollectedClientDataVerifyError.originDoesNotMatch", "PasskeyError.challengeNotFound"])
     }
 
+    @Test("A database error while a registration is verified is a 500, not a failed registration")
+    func lookupFailureIsAServerError() async throws {
+        try await withPasskeyApp { app in
+            let invitation = try await app.createInvitation()
+            let challenge = try await app.registrationChallenge(email: "ada@example.com", token: invitation.token)
+            // swift-webauthn calls back to ask whether the credential ID is
+            // taken. Make that lookup fail.
+            try await app.db.schema(PasskeyCredential.schema).delete()
+            let response = try await app.finishRegistration(
+                challenge: challenge,
+                credentialJSON: SoftwareAuthenticator().registrationCredentialJSON(challenge: challenge))
+            #expect(response.status == .internalServerError)
+        }
+    }
+
     @Test("A registration request that cannot be read gets 400", arguments: ["not json", "{}"])
     func unreadableRegistration(body: String) async throws {
         try await withPasskeyApp { app in
