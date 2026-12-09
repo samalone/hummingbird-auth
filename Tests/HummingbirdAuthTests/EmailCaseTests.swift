@@ -106,6 +106,56 @@ struct EmailCaseTests {
         }
     }
 
+    @Test("Begin-registration records the address normalized on the challenge")
+    func challengeRecordsNormalized() async throws {
+        try await withPasskeyApp { app in
+            let invitation = try await app.createInvitation()
+            _ = try await app.registrationChallenge(email: " Ada@Example.COM ", token: invitation.token)
+            let challenge = try await PasskeyChallenge.query(on: app.db).first()
+            #expect(challenge?.registrationEmail == "ada@example.com")
+        }
+    }
+
+    /// An invitation stored in mixed case, as one created before the library
+    /// normalized addresses would be.
+    private func storeLegacyInvitation(_ app: PasskeyTestApp, email: String) async throws -> Invitation {
+        let invitation = Invitation(token: generateSecureToken(), email: email, expiresAt: Date().addingTimeInterval(3600))
+        try await invitation.save(on: app.db)
+        return invitation
+    }
+
+    @Test("An invitation stored in mixed case accepts its address in any case")
+    func legacyInvitationAcceptsAnyCase() async throws {
+        try await withPasskeyApp { app in
+            let invitation = try await storeLegacyInvitation(app, email: "Ada@Example.com")
+            let response = try await app.beginRegistration(email: "ada@example.com", token: invitation.token)
+            #expect(response.status == .ok)
+        }
+    }
+
+    @Test("An invitation stored in mixed case adopts its passkey-less account")
+    func legacyInvitationAdopts() async throws {
+        try await withPasskeyApp { app in
+            let existing = TestUser(displayName: "Grace", email: "grace@example.com")
+            try await existing.save(on: app.db)
+            let invitation = try await storeLegacyInvitation(app, email: "Grace@Example.com")
+
+            let authenticator = SoftwareAuthenticator()
+            // Stored directly, so the invitation check at begin-registration
+            // does not decide the outcome; completeRegistration's does.
+            let challenge = (0..<32).map { _ in UInt8.random(in: .min ... .max) }
+            try await PasskeyChallenge(
+                challenge: encodeBase64URL(Data(challenge)), type: .registration,
+                expiresAt: Date().addingTimeInterval(300), registrationEmail: "grace@example.com",
+                registrationDisplayName: "Grace", registrationInvitationToken: invitation.token
+            ).save(on: app.db)
+            let response = try await app.finishRegistration(
+                challenge: challenge, credentialJSON: authenticator.registrationCredentialJSON(challenge: challenge))
+            #expect(establishesSession(response))
+            #expect(try await app.storedCredential(for: authenticator)?.userID == existing.id)
+        }
+    }
+
     @Test("Creating an invitation stores its address normalized, and a blank one as none")
     func invitationNormalized() async throws {
         try await withPasskeyApp { app in
