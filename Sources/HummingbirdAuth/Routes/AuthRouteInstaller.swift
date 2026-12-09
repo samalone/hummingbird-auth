@@ -56,7 +56,7 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
         return try jsonResponse(body)
     }
 
-    auth.post("finish-login") { request, _ -> Response in
+    auth.post("finish-login") { request, context -> Response in
         let bodyBuffer = try await request.body.collect(upTo: 1024 * 1024)
         let body = try JSONDecoder().decode(FinishLoginRequest.self, from: Data(bodyBuffer.readableBytesView))
 
@@ -99,7 +99,12 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
             expiresAt: Date().addingTimeInterval(config.session.sessionTTL)
         )
         try await session.save(on: db)
-        try await deleteReplacedSession(request, on: db)
+        context.logger.notice(
+            "Session created",
+            metadata: context.authLogMetadata(
+                request,
+                ["cause": "sign-in", "session": session.id.logValue, "user": verifiedPasskey.userID.logValue]))
+        try await deleteReplacedSession(request, context: context, on: db)
 
         // Callback.
         try await config.callbacks.onUserLoggedIn?(user)
@@ -158,7 +163,7 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
             return try jsonResponse(responseBody)
         }
 
-        auth.post("finish-registration") { request, _ -> Response in
+        auth.post("finish-registration") { request, context -> Response in
             let bodyBuffer = try await request.body.collect(upTo: 1024 * 1024)
             let body = try JSONDecoder().decode(
                 FinishRegistrationRequest.self, from: Data(bodyBuffer.readableBytesView)
@@ -213,7 +218,11 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
                 expiresAt: Date().addingTimeInterval(config.session.sessionTTL)
             )
             try await session.save(on: db)
-            try await deleteReplacedSession(request, on: db)
+            context.logger.notice(
+                "Session created",
+                metadata: context.authLogMetadata(
+                    request, ["cause": "registration", "session": session.id.logValue, "user": userID.logValue]))
+            try await deleteReplacedSession(request, context: context, on: db)
 
             // Freshly-registered user is now logged in — send them
             // wherever post-login traffic normally lands.
@@ -241,9 +250,8 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
 
         // Delete only the current session (not all sessions for this user).
         if let token = request.cookies[SessionConfiguration.cookieName]?.value {
-            try await AuthSession.query(on: db)
-                .filter(\.$token == token)
-                .delete()
+            try await deleteSession(
+                token: token, cause: "logout", request: request, context: context, on: db)
         }
 
         var response = Response.redirect(to: config.callbacks.postLogoutRedirect, type: .normal)
@@ -339,11 +347,25 @@ func completeRegistration<User: FluentAuthUser>(
 /// holding it. `SessionMiddleware` has already removed a cookie that has no
 /// live session, and `CSRFMiddleware` has checked the request, so a cookie
 /// seen here belongs to the caller.
-func deleteReplacedSession(_ request: Request, on db: any Database) async throws {
+func deleteReplacedSession(
+    _ request: Request, context: some RequestContext, on db: any Database
+) async throws {
     guard let oldToken = request.cookies[SessionConfiguration.cookieName]?.value else { return }
-    try await AuthSession.query(on: db)
-        .filter(\.$token == oldToken)
-        .delete()
+    try await deleteSession(
+        token: oldToken, cause: "replaced by a new sign-in", request: request, context: context, on: db)
+}
+
+/// Delete the session with the given token, if there is one, and log whose
+/// it was and why it went.
+func deleteSession(
+    token: String, cause: Logger.MetadataValue, request: Request, context: some RequestContext, on db: any Database
+) async throws {
+    guard let session = try await AuthSession.query(on: db).filter(\.$token == token).first() else { return }
+    try await session.delete(on: db)
+    context.logger.notice(
+        "Session deleted",
+        metadata: context.authLogMetadata(
+            request, ["cause": cause, "session": session.id.logValue, "user": session.userID.logValue]))
 }
 
 // MARK: - Request/Response Types

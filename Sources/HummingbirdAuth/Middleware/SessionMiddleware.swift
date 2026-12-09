@@ -2,6 +2,7 @@ import FluentKit
 import Foundation
 import Hummingbird
 import HummingbirdAuthCore
+import Logging
 
 /// Reads the session cookie, loads the session and user, and populates
 /// the request context including masquerade state.
@@ -50,21 +51,32 @@ where Context.User: FluentAuthUser {
             return try await next(request, context)
         }
 
-        // Carry on as if the browser had sent no session cookie.
-        func continueSignedOut() async throws -> Response {
-            try await next(request.keepingCookies(named: cookieName, where: { _ in false }), context)
+        // Carry on as if the browser had sent no session cookie, and say why.
+        func continueSignedOut(
+            _ reason: Logger.MetadataValue, level: Logger.Level = .notice, _ more: Logger.Metadata = [:]
+        ) async throws -> Response {
+            var metadata = context.authLogMetadata(request, more)
+            metadata["reason"] = reason
+            context.logger.log(level: level, "Session cookie ignored", metadata: metadata)
+            return try await next(request.keepingCookies(named: cookieName, where: { _ in false }), context)
         }
 
         // The first cookie, in the order the browser sent them, that has a
         // live session.
-        let liveSessions = try await AuthSession.query(on: db)
+        let now = Date()
+        let sessions = try await AuthSession.query(on: db)
             .filter(\.$token ~~ tokens)
-            .filter(\.$expiresAt > Date())
             .all()
+        let liveSessions = sessions.filter { $0.expiresAt > now }
         guard let token = tokens.first(where: { token in liveSessions.contains { $0.token == token } }),
             let session = liveSessions.first(where: { $0.token == token })
         else {
-            return try await continueSignedOut()
+            // Any session found here has expired.
+            if let expired = sessions.first {
+                return try await continueSignedOut(
+                    "session expired", ["session": expired.id.logValue, "user": expired.userID.logValue])
+            }
+            return try await continueSignedOut("no matching session")
         }
 
         // A session whose user can no longer be loaded signs nobody in and
@@ -72,7 +84,9 @@ where Context.User: FluentAuthUser {
         // session at all.
         let effectiveUserID = session.masqueradeUserID ?? session.userID
         guard let user = try await Context.User.find(effectiveUserID, on: db) else {
-            return try await continueSignedOut()
+            return try await continueSignedOut(
+                "session's user cannot be loaded", level: .warning,
+                ["session": session.id.logValue, "user": effectiveUserID.logValue])
         }
 
         var context = context
@@ -88,12 +102,23 @@ where Context.User: FluentAuthUser {
                 context.realUserID = realID
             } else {
                 // Real user is no longer admin — end masquerade.
+                context.logger.warning(
+                    "Masquerade ended",
+                    metadata: context.authLogMetadata(
+                        request,
+                        [
+                            "reason": "real user is no longer an admin",
+                            "session": session.id.logValue, "user": realID.logValue,
+                            "target": effectiveUserID.logValue,
+                        ]))
                 session.masqueradeUserID = nil
                 session.realUserID = nil
                 try await session.save(on: db)
                 // Load the original (real) user as the session owner.
                 guard let originalUser = try await Context.User.find(session.userID, on: db) else {
-                    return try await continueSignedOut()
+                    return try await continueSignedOut(
+                        "session's user cannot be loaded", level: .warning,
+                        ["session": session.id.logValue, "user": session.userID.logValue])
                 }
                 context.user = originalUser
             }
@@ -111,8 +136,14 @@ where Context.User: FluentAuthUser {
 
         // Handlers read the session cookie themselves (logout, masquerade),
         // and they read the first one, so make the live one the only one.
-        let request = tokens.count == 1 ? request : request.keepingCookies(named: cookieName, where: { $0 == token })
-        return try await next(request, context)
+        guard tokens.count > 1 else {
+            return try await next(request, context)
+        }
+        context.logger.notice(
+            "Extra session cookies ignored",
+            metadata: context.authLogMetadata(
+                request, ["ignored": "\(tokens.count - 1)", "session": session.id.logValue]))
+        return try await next(request.keepingCookies(named: cookieName, where: { $0 == token }), context)
     }
 }
 

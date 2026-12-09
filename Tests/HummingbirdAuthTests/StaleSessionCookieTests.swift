@@ -72,12 +72,19 @@ func sessionSetCookies(_ response: TestResponse) -> [String] {
 /// - Parameter sessionMiddleware: Pass `false` to leave `SessionMiddleware`
 ///   out, as an app that installed the two in the wrong order effectively
 ///   does.
+///   - logs: If given, everything the app logs at notice level or above is
+///     recorded there.
 func withSessionApp(
     sessionMiddleware: Bool = true,
+    logs: LogCapture? = nil,
     _ testBody: @Sendable (SessionTestApp) async throws -> Void
 ) async throws {
-    var mutableLogger = Logger(label: "hb-auth-stale-cookie-tests")
+    var mutableLogger = Logger(label: "hb-auth-session-tests")
     mutableLogger.logLevel = .critical
+    if let logs {
+        mutableLogger = Logger(label: "hb-auth-session-tests") { _ in CapturingLogHandler(capture: logs) }
+        mutableLogger.logLevel = .notice
+    }
     let logger = mutableLogger
 
     let fluent = Fluent(logger: logger)
@@ -113,6 +120,7 @@ func withSessionApp(
     router.get("/seen") { request, context in try report(request, context) }
     router.post("/seen") { request, context in try report(request, context) }
     router.post("/refuse") { _, _ -> Response in throw HTTPError(.conflict, message: "No") }
+    router.get("/secret/:value") { request, context in try report(request, context) }
 
     var app = Application(
         router: router,
@@ -130,6 +138,51 @@ func withSessionApp(
         throw error
     }
     try await fluent.shutdown()
+}
+
+// MARK: - Log capture
+
+/// Records what an app logs, so tests can check both what is said and what
+/// is kept out.
+final class LogCapture: @unchecked Sendable {
+    struct Entry: Sendable {
+        let level: Logger.Level
+        let message: String
+        let metadata: [String: String]
+    }
+
+    private let lock = NSLock()
+    private var stored: [Entry] = []
+
+    func append(_ entry: Entry) {
+        lock.withLock { stored.append(entry) }
+    }
+
+    var entries: [Entry] { lock.withLock { stored } }
+
+    func entries(_ message: String) -> [Entry] { entries.filter { $0.message == message } }
+
+    /// Everything logged, as one string, for checking that a secret is not
+    /// in it anywhere.
+    var everything: String {
+        entries.map { "\($0.message) \($0.metadata.sorted { $0.key < $1.key })" }.joined(separator: "\n")
+    }
+}
+
+struct CapturingLogHandler: LogHandler {
+    let capture: LogCapture
+    var metadata: Logger.Metadata = [:]
+    var logLevel: Logger.Level = .trace
+
+    subscript(metadataKey key: String) -> Logger.Metadata.Value? {
+        get { metadata[key] }
+        set { metadata[key] = newValue }
+    }
+
+    func log(event: LogEvent) {
+        let merged = self.metadata.merging(event.metadata ?? [:]) { _, new in new }
+        capture.append(.init(level: event.level, message: "\(event.message)", metadata: merged.mapValues { "\($0)" }))
+    }
 }
 
 // MARK: - Tests

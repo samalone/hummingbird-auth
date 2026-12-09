@@ -215,6 +215,10 @@ private func installAdminRoutesImpl<
         session.masqueradeUserID = targetID
         session.realUserID = adminID
         try await session.save(on: db)
+        context.logger.notice(
+            "Masquerade started",
+            metadata: context.authLogMetadata(
+                request, ["session": session.id.logValue, "user": adminID.logValue, "target": targetID.logValue]))
 
         // After starting a masquerade, send the admin to the app's
         // landing page (the mount path, or "/" if mounted at root).
@@ -232,6 +236,15 @@ private func installAdminRoutesImpl<
             throw HTTPError(.badRequest, message: "Not masquerading")
         }
 
+        context.logger.notice(
+            "Masquerade ended",
+            metadata: context.authLogMetadata(
+                request,
+                [
+                    "reason": "ended by the admin",
+                    "session": session.id.logValue, "user": session.realUserID.logValue,
+                    "target": session.masqueradeUserID.logValue,
+                ]))
         session.masqueradeUserID = nil
         session.realUserID = nil
         try await session.save(on: db)
