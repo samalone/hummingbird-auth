@@ -182,10 +182,16 @@ func withPasskeyApp(
     invitations: Bool = true,
     challengeTTL: TimeInterval = 300,
     algorithms: [PasskeyAlgorithm]? = nil,
+    logs: LogCapture? = nil,
+    onUserLoggedIn: (@Sendable (TestUser) async throws -> Void)? = nil,
     _ testBody: @Sendable (PasskeyTestApp) async throws -> Void
 ) async throws {
     var mutableLogger = Logger(label: "hb-auth-passkey-tests")
     mutableLogger.logLevel = .critical
+    if let logs {
+        mutableLogger = Logger(label: "hb-auth-passkey-tests") { _ in CapturingLogHandler(capture: logs) }
+        mutableLogger.logLevel = .notice
+    }
     let logger = mutableLogger
 
     let fluent = Fluent(logger: logger)
@@ -200,7 +206,8 @@ func withPasskeyApp(
     if let algorithms { passkey.algorithms = algorithms }
     let config = AuthConfiguration<TestUser>(
         passkey: passkey,
-        invitations: invitations ? InvitationConfiguration() : nil
+        invitations: invitations ? InvitationConfiguration() : nil,
+        callbacks: AuthCallbacks(onUserLoggedIn: onUserLoggedIn)
     )
 
     let router = Router(context: TestContext.self)

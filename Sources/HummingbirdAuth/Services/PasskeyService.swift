@@ -12,6 +12,11 @@ public enum PasskeyError: Error, Sendable {
     /// No passkey can be created or used, because the configured algorithm
     /// list is empty or names only algorithms this platform cannot verify.
     case noAlgorithmsAvailable
+    /// swift-webauthn refused a registration or sign-in response with an
+    /// error that is not a `WebAuthnError`. A wrong origin and a challenge
+    /// that does not match are reported this way, through a type the library
+    /// keeps internal. The value names the error, for logging.
+    case verificationFailed(String)
 }
 
 /// A passkey whose registration response has been verified but which has not
@@ -153,17 +158,29 @@ public struct PasskeyService: Sendable {
         challenge: [UInt8],
         credentialCreationData: RegistrationCredential
     ) async throws -> VerifiedPasskeyRegistration {
-        let credential = try await webAuthn.finishRegistration(
-            challenge: challenge,
-            credentialCreationData: credentialCreationData,
-            supportedPublicKeyAlgorithms: coseAlgorithms.map { .init(type: .publicKey, alg: $0) },
-            confirmCredentialIDNotRegisteredYet: { credentialID in
-                let count = try await PasskeyCredential.query(on: db)
-                    .filter(\.$credentialID == credentialID)
-                    .count()
-                return count == 0
-            }
-        )
+        let credential: Credential
+        do {
+            credential = try await webAuthn.finishRegistration(
+                challenge: challenge,
+                credentialCreationData: credentialCreationData,
+                supportedPublicKeyAlgorithms: coseAlgorithms.map { .init(type: .publicKey, alg: $0) },
+                confirmCredentialIDNotRegisteredYet: { credentialID in
+                    do {
+                        let count = try await PasskeyCredential.query(on: db)
+                            .filter(\.$credentialID == credentialID)
+                            .count()
+                        return count == 0
+                    } catch {
+                        // A database error, not a verdict on the response.
+                        throw LookupFailure(underlying: error)
+                    }
+                }
+            )
+        } catch let failure as LookupFailure {
+            throw failure.underlying
+        } catch {
+            throw Self.verificationError(error)
+        }
 
         return VerifiedPasskeyRegistration(
             credentialID: normalizeToBase64URL(credential.id),
@@ -241,13 +258,18 @@ public struct PasskeyService: Sendable {
         credentialPublicKey: [UInt8],
         credentialCurrentSignCount: UInt32
     ) async throws -> PasskeyCredential {
-        let verified = try webAuthn.finishAuthentication(
-            credential: credential,
-            expectedChallenge: expectedChallenge,
-            credentialPublicKey: credentialPublicKey,
-            credentialCurrentSignCount: credentialCurrentSignCount,
-            allowedAlgorithms: Set(coseAlgorithms)
-        )
+        let verified: VerifiedAuthentication
+        do {
+            verified = try webAuthn.finishAuthentication(
+                credential: credential,
+                expectedChallenge: expectedChallenge,
+                credentialPublicKey: credentialPublicKey,
+                credentialCurrentSignCount: credentialCurrentSignCount,
+                allowedAlgorithms: Set(coseAlgorithms)
+            )
+        } catch {
+            throw Self.verificationError(error)
+        }
 
         // Update sign count.
         guard let stored = try await PasskeyCredential.query(on: db)
@@ -260,6 +282,28 @@ public struct PasskeyService: Sendable {
         stored.signCount = Int64(verified.newSignCount)
         try await stored.save(on: db)
         return stored
+    }
+
+    /// The error to throw when swift-webauthn refuses a response.
+    ///
+    /// A `WebAuthnError` is passed on as it is. Anything else becomes
+    /// ``PasskeyError/verificationFailed(_:)``, so that callers can tell a
+    /// refused response from a server error without naming types the library
+    /// does not export. Everything swift-webauthn throws while verifying is a
+    /// verdict on the response: it reads no database and calls no service.
+    static func verificationError(_ error: any Error) -> any Error {
+        if error is WebAuthnError { return error }
+        // The type and, for the plain enums the library throws, the case.
+        // Cut short, so that an error which describes itself at length
+        // cannot put a request's contents into a log line.
+        let name = error is DecodingError ? "DecodingError" : "\(type(of: error)).\(error)"
+        return PasskeyError.verificationFailed(String(name.prefix(100)))
+    }
+
+    /// A database error from the credential ID lookup that swift-webauthn
+    /// calls back for, carried out through its `catch` unchanged.
+    private struct LookupFailure: Error {
+        let underlying: any Error
     }
 
     // MARK: - Challenge Verification

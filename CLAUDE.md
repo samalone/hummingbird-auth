@@ -55,6 +55,9 @@ A signed-out browser has no CSRF token, so `CSRFMiddleware` does not protect the
 ### One Passkey Algorithm List
 `PasskeyConfiguration.algorithms` is a single ordered list of `PasskeyAlgorithm` (Core, raw value = COSE identifier). `PasskeyService` offers it to the browser at begin-registration and passes the same list to swift-webauthn when it verifies a new passkey and at every sign-in, so nothing outside the list can register or sign in, whatever the browser sends. The default is ML-DSA-65, ML-DSA-87, ES256 (`.postQuantumPreferred`). ML-DSA is dropped on a platform that cannot verify it, and an empty list refuses everything. Never call swift-webauthn's `finishRegistration` or `finishAuthentication` without the list: their defaults accept nine classical algorithms. Removing an algorithm locks out passkeys already stored with it.
 
+### Failed Ceremonies Are 4xx
+The four ceremony handlers run inside `refusingCeremonyFailures` (`CeremonyFailures.swift`). A sign-in that fails verification is a 401 and a registration a 400, each with one fixed message whichever check failed; an unreadable body is a 400, a bad invitation 403 or 409, a duplicate credential or email 409. The check that failed is logged as `Passkey sign-in refused` / `Passkey registration refused` with a `reason`, never sent. Anything the mapping does not recognise stays a 500, so do not add a catch-all. swift-webauthn reports a wrong origin or mismatched challenge with an internal error type, so `PasskeyService` wraps what the library throws while verifying as `PasskeyError.verificationFailed` (a `WebAuthnError` passes through unchanged). A check a route makes itself throws `CeremonyRefusal(reason:)` to get the same generic answer.
+
 ### Discoverable Credentials Only
 Sign-in is usernameless: `beginAuthentication` sends no `allowCredentials`, so the browser can only use a passkey the authenticator has stored. `beginRegistration` therefore asks for `residentKey: .required`. Without it a hardware security key registers a credential it does not store, which can never sign in (`hummingbird-auth-7mk`). Do not relax it to `preferred` unless sign-in learns to send `allowCredentials`, which needs a username first.
 
@@ -82,6 +85,7 @@ Sources/
     Middleware/                 # SessionMiddleware, AuthRedirectMiddleware
     Migrations/                 # AuthMigrations.swift (all table creation)
     Routes/                     # installAuthRoutes, installProfileRoutes, installAdminRoutes
+                                # CeremonyFailures.swift: how a failed passkey ceremony is answered and logged
 
   HummingbirdAuthViews/
     LoginView.swift             # Embeddable passkey login form
