@@ -74,4 +74,50 @@ struct LoginRedirectTests {
         let given = LoginView(returnURL: "/projects").render()
         #expect(given.contains(#"id="auth-return-url" value="/projects""#))
     }
+
+    // MARK: Signed-out redirect to the login page (hummingbird-auth-0vc)
+
+    static let authorizeURI =
+        "/oauth/authorize?response_type=code&client_id=abc%20d&redirect_uri=https%3A%2F%2Fclient.example%2Fcb&state=x+y&scope=read"
+
+    /// Ask for `uri` signed out, behind AuthRedirectMiddleware, and pass
+    /// `body` the login redirect's Location and the return value the login
+    /// page will read from it.
+    private func withLoginRedirect(
+        for uri: String, _ body: @Sendable (_ location: String, _ returnValue: String?) async throws -> Void
+    ) async throws {
+        let router = Router()
+        router.add(middleware: AuthRedirectMiddleware<BasicRequestContext>())
+        router.get("/oauth/authorize") { _, _ -> Response in throw HTTPError(.unauthorized) }
+        let app = Application(router: router)
+        try await app.test(.router) { client in
+            let response = try await client.execute(uri: uri, method: .get)
+            let location = try #require(response.headers[.location])
+            let items = URLComponents(string: location)?.queryItems ?? []
+            #expect(items.count == 1, "the return URL must not leak into the login page's own parameters")
+            try await body(location, items.first { $0.name == "return" }?.value)
+        }
+    }
+
+    @Test("A signed-out authorize request keeps all its parameters through the login redirect")
+    func authorizeRoundTrip() async throws {
+        try await withLoginRedirect(for: Self.authorizeURI) { location, returnValue in
+            #expect(location.hasPrefix("/login?return=/oauth/authorize%3F"))
+            #expect(returnValue == Self.authorizeURI)
+
+            // The login page puts it in its hidden field (HTML-escaped), the
+            // script sends it back, and finish-login accepts it as it is.
+            let html = LoginView(returnURL: returnValue).render()
+            #expect(html.contains("value=\"\(Self.authorizeURI.replacingOccurrences(of: "&", with: "&amp;"))\""))
+            try await expectRedirect(returnURL: returnValue, to: Self.authorizeURI)
+        }
+    }
+
+    @Test("LoginView drops a return URL that sign-in would refuse")
+    func loginViewDropsUnsafe() {
+        for unsafe in ["/\t/evil.example", "//evil.example", "https://evil.example/"] {
+            let html = LoginView(returnURL: unsafe).render()
+            #expect(!html.contains("evil.example"), "\(unsafe)")
+        }
+    }
 }

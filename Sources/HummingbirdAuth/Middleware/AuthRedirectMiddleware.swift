@@ -1,3 +1,4 @@
+import Foundation
 import HTTPTypes
 import Hummingbird
 
@@ -18,6 +19,11 @@ extension HTTPField.Name {
 /// with `Content-Type: application/json` but no `Accept` header.
 public struct AuthRedirectMiddleware<Context: RequestContext>: RouterMiddleware {
     private let loginPath: String
+
+    /// RFC 3986 unreserved characters, plus "/" so the path stays readable.
+    static var returnValueAllowed: CharacterSet {
+        CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/")
+    }
 
     public init(loginPath: String = "/login") {
         self.loginPath = loginPath
@@ -40,9 +46,12 @@ public struct AuthRedirectMiddleware<Context: RequestContext>: RouterMiddleware 
             {
                 throw error
             }
-            // HTML requests redirect to login with return URL.
+            // HTML requests redirect to login with return URL. Everything
+            // but unreserved characters and "/" is escaped: the URI's own
+            // "?", "&", "=", "+" and "#" would otherwise end the return
+            // value or become parameters of the login page.
             let returnTo = request.uri.description
-                .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+                .addingPercentEncoding(withAllowedCharacters: Self.returnValueAllowed) ?? ""
             return .redirect(to: "\(loginPath)?return=\(returnTo)")
         }
     }

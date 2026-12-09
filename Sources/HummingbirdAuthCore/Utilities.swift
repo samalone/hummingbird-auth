@@ -75,3 +75,22 @@ public let csrfFormFieldName = "csrf_token"
 /// for both `CSRFMiddleware` (which reads the header) and
 /// `CSRFHTMXScript` (which injects the header on every HTMX request).
 public let csrfHeaderName = "X-CSRF-Token"
+
+/// The return URL itself if it is safe to send the browser to after
+/// signing in, or nil.
+///
+/// Only a local path is safe: it must start with a single "/", and contain
+/// no backslash, control character or whitespace.
+public func validateReturnURL(_ returnURL: String?) -> String? {
+    // Browsers drop tab, CR and LF anywhere in a URL before parsing it, so
+    // "/\t/evil.example" passes the "//" check here and then sends the
+    // browser to evil.example. Refuse every control character and every
+    // kind of whitespace rather than only those three.
+    guard let url = returnURL, !url.isEmpty, url.hasPrefix("/"), !url.hasPrefix("//"),
+          !url.contains("\\"),
+          !url.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || CharacterSet.whitespacesAndNewlines.contains($0) })
+    else {
+        return nil
+    }
+    return url
+}
