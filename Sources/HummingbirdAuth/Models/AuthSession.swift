@@ -1,6 +1,7 @@
 import FluentKit
 import Foundation
 import HummingbirdAuthCore
+import Logging
 
 public final class AuthSession: Model, @unchecked Sendable {
     public static let schema = "auth_sessions"
@@ -68,9 +69,23 @@ public final class AuthSession: Model, @unchecked Sendable {
 
     // MARK: - Cleanup
 
-    public static func cleanupExpired(on database: Database) async throws {
+    /// Delete every session that has expired.
+    ///
+    /// - Parameter logger: If given, the number of sessions deleted is
+    ///   logged to it. Nothing is logged when there were none.
+    public static func cleanupExpired(on database: Database, logger: Logger? = nil) async throws {
+        let now = Date()
+        // The count is only for the log, so a caller with no logger does not
+        // pay for the query. It is taken before the delete, so it can be one
+        // too many if a session is deleted in between.
+        let expired = logger == nil ? 0 : try await AuthSession.query(on: database)
+            .filter(\.$expiresAt < now)
+            .count()
         try await AuthSession.query(on: database)
-            .filter(\.$expiresAt < Date())
+            .filter(\.$expiresAt < now)
             .delete()
+        if expired > 0 {
+            logger?.notice("Expired sessions deleted", metadata: ["cause": "expiry cleanup", "sessions": "\(expired)"])
+        }
     }
 }

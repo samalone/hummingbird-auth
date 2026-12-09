@@ -1,3 +1,5 @@
+import HummingbirdAuthCore
+
 /// Provides the WebAuthn ceremony JavaScript for passkey login and registration.
 ///
 /// Include `WebAuthnScript.scriptTag` in the `<head>` of any page that uses
@@ -46,6 +48,36 @@ public enum WebAuthnScript {
             }
         }
 
+        // The message a failed response carries, or the fallback when it
+        // carries none. Hummingbird sends {"error":{"message":"..."}}.
+        async function errorMessageFrom(response, fallback) {
+            var text = await response.text().catch(function() { return ''; });
+            try {
+                var data = JSON.parse(text);
+                return (data.error && data.error.message) || data.message || data.reason || fallback;
+            } catch (e) {
+                return fallback;
+            }
+        }
+
+        // The headers for a ceremony's POSTs. A browser that is already
+        // signed in must send its session's CSRF token, or the server
+        // refuses the request. The token is fetched before each POST, not
+        // read from the page, so it is right even if this browser signed in
+        // or out in another tab after the page loaded, or while the passkey
+        // prompt was open.
+        async function ceremonyHeaders(authPrefix) {
+            var headers = { 'Content-Type': 'application/json' };
+            try {
+                var response = await fetch(authPrefix + '/csrf-token', { cache: 'no-store' });
+                if (response.ok) {
+                    var data = await response.json();
+                    if (data && data.csrfToken) headers['\(csrfHeaderName)'] = data.csrfToken;
+                }
+            } catch (e) {}
+            return headers;
+        }
+
         function getAuthPrefix(element) {
             var container = element.closest('[data-auth-prefix]');
             return (container && container.dataset.authPrefix) || '/auth';
@@ -61,11 +93,12 @@ public enum WebAuthnScript {
             if (returnEl) returnURL = returnEl.value || '/';
 
             try {
+                var headers = await ceremonyHeaders(authPrefix);
                 var beginResponse = await fetch(authPrefix + '/begin-login', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' }
+                    headers: headers
                 });
-                if (!beginResponse.ok) throw new Error('Failed to start authentication');
+                if (!beginResponse.ok) throw new Error(await errorMessageFrom(beginResponse, 'Failed to start authentication'));
                 var beginData = await beginResponse.json();
                 var publicKeyOptions = beginData.publicKey;
                 var challengeBase64 = beginData.challengeBase64;
@@ -103,9 +136,10 @@ public enum WebAuthnScript {
                     authenticatorAttachment: credential.authenticatorAttachment || null
                 });
 
+                headers = await ceremonyHeaders(authPrefix);
                 var finishResponse = await fetch(authPrefix + '/finish-login', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: headers,
                     body: JSON.stringify({
                         challengeBase64: challengeBase64,
                         credentialJSON: credentialJSON,
@@ -113,15 +147,7 @@ public enum WebAuthnScript {
                     })
                 });
 
-                if (!finishResponse.ok) {
-                    var errorText = await finishResponse.text().catch(function() { return ''; });
-                    var errorMessage = 'Authentication failed';
-                    try {
-                        var errorData = JSON.parse(errorText);
-                        errorMessage = errorData.message || errorData.reason || errorMessage;
-                    } catch (e) {}
-                    throw new Error(errorMessage);
-                }
+                if (!finishResponse.ok) throw new Error(await errorMessageFrom(finishResponse, 'Authentication failed'));
 
                 var finishData = await finishResponse.json();
                 window.location.href = finishData.redirectTo || '/';
@@ -152,24 +178,17 @@ public enum WebAuthnScript {
             button.textContent = 'Creating account\\u2026';
 
             try {
+                var headers = await ceremonyHeaders(authPrefix);
                 var beginResponse = await fetch(authPrefix + '/begin-registration', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: headers,
                     body: JSON.stringify({
                         displayName: displayName,
                         email: email,
                         invitationToken: invitationToken
                     })
                 });
-                if (!beginResponse.ok) {
-                    var errorText = await beginResponse.text().catch(function() { return ''; });
-                    var errorMessage = 'Failed to start registration';
-                    try {
-                        var errorData = JSON.parse(errorText);
-                        errorMessage = errorData.message || errorData.reason || errorMessage;
-                    } catch (e) {}
-                    throw new Error(errorMessage);
-                }
+                if (!beginResponse.ok) throw new Error(await errorMessageFrom(beginResponse, 'Failed to start registration'));
                 var beginData = await beginResponse.json();
                 var publicKeyOptions = beginData.publicKey;
                 var challengeBase64 = beginData.challengeBase64;
@@ -200,24 +219,17 @@ public enum WebAuthnScript {
                     }
                 });
 
+                headers = await ceremonyHeaders(authPrefix);
                 var finishResponse = await fetch(authPrefix + '/finish-registration', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: headers,
                     body: JSON.stringify({
                         challengeBase64: challengeBase64,
                         credentialCreationDataJSON: credentialCreationDataJSON
                     })
                 });
 
-                if (!finishResponse.ok) {
-                    var errorText = await finishResponse.text().catch(function() { return ''; });
-                    var errorMessage = 'Registration failed';
-                    try {
-                        var errorData = JSON.parse(errorText);
-                        errorMessage = errorData.message || errorData.reason || errorMessage;
-                    } catch (e) {}
-                    throw new Error(errorMessage);
-                }
+                if (!finishResponse.ok) throw new Error(await errorMessageFrom(finishResponse, 'Registration failed'));
 
                 var finishData = await finishResponse.json();
                 window.location.href = finishData.redirectTo || '/';
