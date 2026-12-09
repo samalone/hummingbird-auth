@@ -138,6 +138,16 @@ signature about 3.3 KB, where an ES256 key is under 100 bytes. The library's
 and SQLite; on a database that gives `.string` a length limit, widen that
 column before you allow ML-DSA.
 
+#### Security keys
+
+Sign-in asks the browser for any passkey for the site, without naming one, so
+it only works with a passkey the authenticator has stored (a discoverable
+credential). Registration therefore requires one (`residentKey: "required"`).
+A hardware security key that can store passkeys (FIDO2) works; one that
+cannot (U2F only) is refused when it tries to register. A security key
+registered before this was required may have created a credential it did not
+store. Such a passkey cannot sign in and has to be registered again.
+
 ### 5. Add login and registration pages
 
 The library provides embeddable Plot components. Wrap them in your app's layout:

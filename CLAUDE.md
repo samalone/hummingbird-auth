@@ -52,6 +52,9 @@ The passkey ceremony POSTs are not exempt from CSRF. A browser that already has 
 ### One Passkey Algorithm List
 `PasskeyConfiguration.algorithms` is a single ordered list of `PasskeyAlgorithm` (Core, raw value = COSE identifier). `PasskeyService` offers it to the browser at begin-registration and passes the same list to swift-webauthn when it verifies a new passkey and at every sign-in, so nothing outside the list can register or sign in, whatever the browser sends. The default is ML-DSA-65, ML-DSA-87, ES256 (`.postQuantumPreferred`). ML-DSA is dropped on a platform that cannot verify it, and an empty list refuses everything. Never call swift-webauthn's `finishRegistration` or `finishAuthentication` without the list: their defaults accept nine classical algorithms. Removing an algorithm locks out passkeys already stored with it.
 
+### Discoverable Credentials Only
+Sign-in is usernameless: `beginAuthentication` sends no `allowCredentials`, so the browser can only use a passkey the authenticator has stored. `beginRegistration` therefore asks for `residentKey: .required`. Without it a hardware security key registers a credential it does not store, which can never sign in (`hummingbird-auth-7mk`). Do not relax it to `preferred` unless sign-in learns to send `allowCredentials`, which needs a username first.
+
 ### Base64URL Normalization
 WebAuthn libraries inconsistently use standard base64 and base64url. All credential IDs and challenges are normalized to base64url via `normalizeToBase64URL()` in `Utilities.swift` before storage. See the `feedback_base64_normalization` memory for context.
 

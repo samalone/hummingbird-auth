@@ -114,7 +114,16 @@ public struct PasskeyService: Sendable {
                 name: username,
                 displayName: displayName
             ),
-            publicKeyCredentialParameters: coseAlgorithms.map { .init(type: .publicKey, alg: $0) }
+            publicKeyCredentialParameters: coseAlgorithms.map { .init(type: .publicKey, alg: $0) },
+            // Sign-in names no credential (`beginAuthentication` sends no
+            // `allowCredentials`), so the browser can only offer passkeys the
+            // authenticator has stored and can list. Ask for one of those. The
+            // default, "discouraged", lets a hardware security key create a
+            // credential it does not store, which registers and can then
+            // never sign in. A key that cannot store one is refused here
+            // instead. swift-webauthn also sends `requireResidentKey: true`,
+            // the older spelling of the same requirement.
+            authenticatorSelection: AuthenticatorSelection(residentKey: .required, userVerification: .preferred)
         )
 
         // Store the challenge with registration context bound to it.
