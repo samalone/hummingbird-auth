@@ -286,9 +286,11 @@ struct CeremonyFailureTests {
             _ = try await postRaw(app, "finish-login", #"{"credentialJSON": "secret-value-3"}"#)
         }
         let reasons = logs.entries("Passkey sign-in refused").compactMap { $0.metadata["reason"] }
-        #expect(reasons.count == 2)
-        #expect(reasons.first?.contains("challengeBase64") == true)
-        #expect(reasons.last?.contains("challengeBase64") == true)
+        #expect(
+            reasons == [
+                "the request could not be decoded: challengeBase64 has the wrong type",
+                "the request could not be decoded: the body has no challengeBase64",
+            ])
         #expect(!logs.everything.contains("secret-value"))
     }
 
