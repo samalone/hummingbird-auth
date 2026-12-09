@@ -31,6 +31,9 @@ The library does NOT own the User model. Apps provide their own Fluent model con
 ### Cookie Path Scoping
 The session cookie name is fixed as `hb-auth` (see `SessionConfiguration.cookieName`). Cookie path is configurable for multi-app domains with path-based ingress routing.
 
+### Dead Session Cookies
+A session cookie that matches no live session is dropped by `SessionMiddleware`: it removes the cookie from the request it passes on and expires it in the response (unless the response sets a new session cookie). This is what lets `CSRFMiddleware` keep deciding by the cookie's presence. Do not "fix" a CSRF refusal by making `CSRFMiddleware` skip when `context.csrfToken` is nil: an app that installed the two middlewares in the wrong order would then have no CSRF check at all, where today it fails closed.
+
 ### Masquerade
 `SessionMiddleware` populates `context.masqueradingAs` and `context.realUserID` from the session's masquerade fields. `AdminContext` allows access when `realUserID != nil` (the real user started as admin). `AuthenticatedContext` passes masquerade state through from the parent context.
 
