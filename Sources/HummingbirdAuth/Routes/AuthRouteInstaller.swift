@@ -9,6 +9,8 @@ import WebAuthn
 /// Install authentication routes on a router or router group.
 ///
 /// Registers passkey ceremony endpoints under `config.pathPrefix`:
+/// - `GET {pathPrefix}/csrf-token` (the session's CSRF token, for the
+///   passkey script)
 /// - `POST {pathPrefix}/begin-login`
 /// - `POST {pathPrefix}/finish-login`
 /// - `POST {pathPrefix}/begin-registration` (if invitations enabled)
@@ -104,10 +106,13 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
             metadata: context.authLogMetadata(
                 request,
                 ["cause": "sign-in", "session": session.id.logValue, "user": verifiedPasskey.userID.logValue]))
-        try await deleteReplacedSession(request, context: context, on: db)
 
         // Callback.
         try await config.callbacks.onUserLoggedIn?(user)
+
+        // Only once nothing more can refuse the sign-in: a sign-in that
+        // fails must leave the browser's old session alone.
+        await deleteReplacedSession(request, context: context, on: db)
 
         let redirectTo = validateReturnURL(body.returnURL)
             ?? config.callbacks.postLoginRedirect(user)
@@ -222,7 +227,7 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
                 "Session created",
                 metadata: context.authLogMetadata(
                     request, ["cause": "registration", "session": session.id.logValue, "user": userID.logValue]))
-            try await deleteReplacedSession(request, context: context, on: db)
+            await deleteReplacedSession(request, context: context, on: db)
 
             // Freshly-registered user is now logged in — send them
             // wherever post-login traffic normally lands.
@@ -347,12 +352,24 @@ func completeRegistration<User: FluentAuthUser>(
 /// holding it. `SessionMiddleware` has already removed a cookie that has no
 /// live session, and `CSRFMiddleware` has checked the request, so a cookie
 /// seen here belongs to the caller.
+///
+/// This does not throw. By now the new session exists, and for a
+/// registration so does the account, so a failure to tidy up must not turn
+/// the response into an error. The old session is left to expire instead.
 func deleteReplacedSession(
     _ request: Request, context: some RequestContext, on db: any Database
-) async throws {
+) async {
     guard let oldToken = request.cookies[SessionConfiguration.cookieName]?.value else { return }
-    try await deleteSession(
-        token: oldToken, cause: "replaced by a new sign-in", request: request, context: context, on: db)
+    do {
+        try await deleteSession(
+            token: oldToken, cause: "replaced by a new sign-in", request: request, context: context, on: db)
+    } catch {
+        // Only the kind of error: a database error's full description can
+        // quote the query, and this query was looked up by session token.
+        context.logger.warning(
+            "Replaced session not deleted",
+            metadata: context.authLogMetadata(request, ["error": "\(type(of: error))"]))
+    }
 }
 
 /// Delete the session with the given token, if there is one, and log whose

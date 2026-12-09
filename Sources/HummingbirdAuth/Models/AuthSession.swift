@@ -75,7 +75,10 @@ public final class AuthSession: Model, @unchecked Sendable {
     ///   logged to it. Nothing is logged when there were none.
     public static func cleanupExpired(on database: Database, logger: Logger? = nil) async throws {
         let now = Date()
-        let expired = try await AuthSession.query(on: database)
+        // The count is only for the log, so a caller with no logger does not
+        // pay for the query. It is taken before the delete, so it can be one
+        // too many if a session is deleted in between.
+        let expired = logger == nil ? 0 : try await AuthSession.query(on: database)
             .filter(\.$expiresAt < now)
             .count()
         try await AuthSession.query(on: database)

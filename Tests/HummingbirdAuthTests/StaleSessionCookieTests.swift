@@ -69,14 +69,16 @@ func sessionSetCookies(_ response: TestResponse) -> [String] {
     response.headers[values: .setCookie].filter { $0.hasPrefix("\(SessionConfiguration.cookieName)=") }
 }
 
-/// - Parameter sessionMiddleware: Pass `false` to leave `SessionMiddleware`
-///   out, as an app that installed the two in the wrong order effectively
-///   does.
+/// - Parameters:
+///   - sessionMiddleware: Pass `false` to leave `SessionMiddleware` out, as
+///     an app that installed the two in the wrong order effectively does.
 ///   - logs: If given, everything the app logs at notice level or above is
 ///     recorded there.
+///   - onUserLoggedIn: The app's sign-in callback.
 func withSessionApp(
     sessionMiddleware: Bool = true,
     logs: LogCapture? = nil,
+    onUserLoggedIn: (@Sendable (TestUser) async throws -> Void)? = nil,
     _ testBody: @Sendable (SessionTestApp) async throws -> Void
 ) async throws {
     var mutableLogger = Logger(label: "hb-auth-session-tests")
@@ -96,7 +98,8 @@ func withSessionApp(
 
     let config = AuthConfiguration<TestUser>(
         passkey: PasskeyTestApp.passkeyConfiguration,
-        invitations: InvitationConfiguration()
+        invitations: InvitationConfiguration(),
+        callbacks: AuthCallbacks(onUserLoggedIn: onUserLoggedIn)
     )
 
     let router = Router(context: TestContext.self)

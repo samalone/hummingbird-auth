@@ -134,6 +134,33 @@ struct SignedInCeremonyTests {
         }
     }
 
+    @Test("A sign-in the app's callback refuses leaves the old session alone")
+    func refusedByCallbackKeepsSession() async throws {
+        struct Suspended: Error {}
+        try await withSessionApp(onUserLoggedIn: { _ in throw Suspended() }) { app in
+            let passkeys = PasskeyTestApp(client: app.client, db: app.db, logger: app.logger)
+            let authenticator = SoftwareAuthenticator()
+            try await passkeys.storeCredential(id: authenticator.credentialID, cosePublicKey: authenticator.cosePublicKey)
+            let old = try await app.storeSession(expiresIn: 3600)
+
+            let headers = try await app.ceremonyHeaders(cookie: app.cookieHeader(old.token))
+            let begin = try await app.post("/auth/begin-login", headers: headers)
+            let challenge = try app.challenge(from: begin)
+            let finish = try await app.post(
+                "/auth/finish-login", headers: headers,
+                json: [
+                    "challengeBase64": encodeBase64URL(Data(challenge)),
+                    "credentialJSON": try authenticator.assertionCredentialJSON(challenge: challenge),
+                ])
+            #expect(finish.status != .ok)
+            #expect(sessionSetCookies(finish).isEmpty)
+
+            // The browser is still signed in as it was.
+            let seen = try await app.client.execute(uri: "/seen", method: .get, headers: app.cookieHeader(old.token))
+            #expect(try app.seen(seen).signedIn)
+        }
+    }
+
     @Test("Registering through an invitation works, and replaces the old session")
     func registerWhileSignedIn() async throws {
         try await withSessionApp { app in
@@ -176,5 +203,8 @@ struct WebAuthnScriptTests {
         // Every ceremony POST uses the headers that carry the token.
         #expect(WebAuthnScript.source.components(separatedBy: "method: 'POST',\n").count == 5)
         #expect(WebAuthnScript.source.components(separatedBy: "headers: headers").count == 5)
+        // The token is fetched again before each finish POST, because the
+        // passkey prompt can stay open while another tab signs in or out.
+        #expect(WebAuthnScript.source.components(separatedBy: "headers = await ceremonyHeaders(authPrefix);").count == 5)
     }
 }

@@ -62,9 +62,10 @@ public enum WebAuthnScript {
 
         // The headers for a ceremony's POSTs. A browser that is already
         // signed in must send its session's CSRF token, or the server
-        // refuses the request. The token is fetched when the ceremony starts,
-        // not read from the page, so it is right even if this browser signed
-        // in or out in another tab after the page loaded.
+        // refuses the request. The token is fetched before each POST, not
+        // read from the page, so it is right even if this browser signed in
+        // or out in another tab after the page loaded, or while the passkey
+        // prompt was open.
         async function ceremonyHeaders(authPrefix) {
             var headers = { 'Content-Type': 'application/json' };
             try {
@@ -135,6 +136,7 @@ public enum WebAuthnScript {
                     authenticatorAttachment: credential.authenticatorAttachment || null
                 });
 
+                headers = await ceremonyHeaders(authPrefix);
                 var finishResponse = await fetch(authPrefix + '/finish-login', {
                     method: 'POST',
                     headers: headers,
@@ -217,6 +219,7 @@ public enum WebAuthnScript {
                     }
                 });
 
+                headers = await ceremonyHeaders(authPrefix);
                 var finishResponse = await fetch(authPrefix + '/finish-registration', {
                     method: 'POST',
                     headers: headers,

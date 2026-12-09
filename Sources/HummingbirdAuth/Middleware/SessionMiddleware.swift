@@ -102,6 +102,9 @@ where Context.User: FluentAuthUser {
                 context.realUserID = realID
             } else {
                 // Real user is no longer admin — end masquerade.
+                session.masqueradeUserID = nil
+                session.realUserID = nil
+                try await session.save(on: db)
                 context.logger.warning(
                     "Masquerade ended",
                     metadata: context.authLogMetadata(
@@ -111,9 +114,6 @@ where Context.User: FluentAuthUser {
                             "session": session.id.logValue, "user": realID.logValue,
                             "target": effectiveUserID.logValue,
                         ]))
-                session.masqueradeUserID = nil
-                session.realUserID = nil
-                try await session.save(on: db)
                 // Load the original (real) user as the session owner.
                 guard let originalUser = try await Context.User.find(session.userID, on: db) else {
                     return try await continueSignedOut(
