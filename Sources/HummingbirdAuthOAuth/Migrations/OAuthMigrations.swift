@@ -6,6 +6,25 @@ public func addOAuthMigrations(to fluent: Fluent, userTable: String = "users") a
     await fluent.migrations.add(CreateOAuthClients())
     await fluent.migrations.add(CreateOAuthAuthorizationCodes(userTable: userTable))
     await fluent.migrations.add(CreateOAuthTokens(userTable: userTable))
+    await fluent.migrations.add(AddOAuthAuthorizationCodeExchangeID())
+}
+
+/// Adds `exchange_id` to the authorization codes, which is how a token
+/// exchange tells whether it was the one that consumed a code.
+public struct AddOAuthAuthorizationCodeExchangeID: AsyncMigration {
+    public init() {}
+
+    public func prepare(on database: Database) async throws {
+        try await database.schema(OAuthAuthorizationCode.schema)
+            .field("exchange_id", .uuid)
+            .update()
+    }
+
+    public func revert(on database: Database) async throws {
+        try await database.schema(OAuthAuthorizationCode.schema)
+            .deleteField("exchange_id")
+            .update()
+    }
 }
 
 public struct CreateOAuthClients: AsyncMigration {

@@ -167,19 +167,12 @@ public struct OAuthService: Sendable {
             throw OAuthError.invalidClient
         }
 
-        guard let authCode = try await OAuthAuthorizationCode.query(on: db)
-            .filter(\.$code == code)
-            .filter(\.$consumedAt == nil)
-            .first()
-        else {
+        // The code is consumed before anything else is checked, so a code
+        // presented with the wrong client, redirect URI or verifier is used
+        // up by the attempt.
+        guard let authCode = try await claimAuthorizationCode(code) else {
             throw OAuthError.invalidGrant
         }
-
-        // Atomically mark as consumed before any further validation.
-        // This prevents TOCTOU races where two concurrent requests both
-        // read the code as unconsumed.
-        authCode.consumedAt = Date()
-        try await authCode.save(on: db)
 
         guard !authCode.isExpired else { throw OAuthError.invalidGrant }
         guard authCode.clientUUID == client.id else { throw OAuthError.invalidGrant }
@@ -196,6 +189,36 @@ public struct OAuthService: Sendable {
             userID: authCode.userID,
             scope: authCode.scope
         )
+    }
+
+    /// Consume an authorization code, atomically.
+    ///
+    /// The code is marked with a single conditional `UPDATE`, so of any
+    /// number of exchanges presenting it at once the database lets exactly
+    /// one find it unconsumed. Each exchange writes an ID of its own with the
+    /// mark and reads the row back: the one whose ID is there has the code.
+    /// Reading the code first and saving it afterwards, as this used to,
+    /// lets two exchanges both read it as unconsumed and both issue tokens.
+    ///
+    /// - Returns: The code, now consumed by this call, or nil if there is no
+    ///   such code or it had already been consumed.
+    func claimAuthorizationCode(_ code: String) async throws -> OAuthAuthorizationCode? {
+        let exchangeID = UUID()
+        try await OAuthAuthorizationCode.query(on: db)
+            .filter(\.$code == code)
+            .filter(\.$consumedAt == nil)
+            .set(\.$consumedAt, to: Date())
+            .set(\.$exchangeID, to: exchangeID)
+            .update()
+
+        guard let claimed = try await OAuthAuthorizationCode.query(on: db)
+            .filter(\.$code == code)
+            .first(),
+            claimed.exchangeID == exchangeID
+        else {
+            return nil
+        }
+        return claimed
     }
 
     // MARK: - Token Refresh
