@@ -37,6 +37,12 @@ A session cookie that matches no live session, or whose session's user can no lo
 - Do not make `CSRFMiddleware` skip when `context.csrfToken` is nil. An app that installed the two middlewares in the wrong order would then have no CSRF check at all, where today it fails closed.
 - Do not expire the dead cookie in the response. A cookie is expired by name and path, not value, so a slow response could remove the new cookie a sign-in has just set.
 
+### Signed-In Browsers and the Ceremony Routes
+The passkey ceremony POSTs are not exempt from CSRF. A browser that already has a session must send that session's token, so `installAuthRoutes` serves `GET {prefix}/csrf-token` and `WebAuthnScript` fetches it before each ceremony POST (not at page load, so it survives a sign-in or sign-out in another tab, even one made while the passkey prompt is open) and sends `X-CSRF-Token`. A sign-in or registration from a signed-in browser deletes the session it replaces. Do not exempt the ceremony routes instead: they accept a JSON body without checking `Content-Type`, so a cross-site form can reach them (`hummingbird-auth-jqm`).
+
+### Auth Logging
+`SessionMiddleware`, `CSRFMiddleware` and the session routes log through `context.logger`, so each line carries the request ID: why a session cookie was ignored, why a CSRF check failed, and when a session is created or deleted. Use `context.authLogMetadata(request, ...)` (`AuthLogging.swift`) for the method and route. Two rules, both pinned by tests: never log a cookie value, session token or CSRF token (name sessions by row ID and users by ID), and log the matched route pattern (`context.endpointPath`), never the raw path, because `/invite/{token}` carries a secret in the path.
+
 ### Masquerade
 `SessionMiddleware` populates `context.masqueradingAs` and `context.realUserID` from the session's masquerade fields. `AdminContext` allows access when `realUserID != nil` (the real user started as admin). `AuthenticatedContext` passes masquerade state through from the parent context.
 
@@ -60,6 +66,7 @@ Sources/
 
   HummingbirdAuth/
     FluentAuthUser.swift        # FluentAuthUser protocol bridging AuthUser + Model
+    AuthLogging.swift           # Log metadata helpers and the rules for what may be logged
     Models/                     # AuthSession, PasskeyCredential, PasskeyChallenge, Invitation
     Services/                   # PasskeyService, InvitationService
     Middleware/                 # SessionMiddleware, AuthRedirectMiddleware

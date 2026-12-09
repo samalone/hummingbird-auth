@@ -3,6 +3,7 @@ import Foundation
 import HTTPTypes
 import Hummingbird
 import HummingbirdAuthCore
+import Logging
 import NIOCore
 
 extension HTTPField.Name {
@@ -116,6 +117,19 @@ public struct CSRFMiddleware<Context: CSRFProtectedContext>: RouterMiddleware {
         guard let expected, let submitted,
               constantTimeEquals(expected, submitted)
         else {
+            // Say which it was, and never the tokens themselves.
+            let reason: Logger.MetadataValue
+            if expected == nil {
+                reason = "the request has a session cookie but no session was loaded for it"
+            } else if submitted == nil {
+                reason = "token missing"
+            } else {
+                reason = "token does not match the session's"
+            }
+            context.logger.warning(
+                "CSRF check failed",
+                metadata: context.authLogMetadata(
+                    request, ["reason": reason, "user": (context.user?.id).logValue]))
             throw HTTPError(.forbidden, message: "Invalid CSRF token")
         }
 

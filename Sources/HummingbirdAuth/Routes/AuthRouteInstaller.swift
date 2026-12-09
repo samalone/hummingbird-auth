@@ -9,6 +9,8 @@ import WebAuthn
 /// Install authentication routes on a router or router group.
 ///
 /// Registers passkey ceremony endpoints under `config.pathPrefix`:
+/// - `GET {pathPrefix}/csrf-token` (the session's CSRF token, for the
+///   passkey script)
 /// - `POST {pathPrefix}/begin-login`
 /// - `POST {pathPrefix}/finish-login`
 /// - `POST {pathPrefix}/begin-registration` (if invitations enabled)
@@ -34,6 +36,19 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
 
     let auth = router.group(RouterPath(config.pathPrefix))
 
+    // MARK: - CSRF token for the ceremony script
+
+    // A browser that is already signed in is session-authenticated, so
+    // CSRFMiddleware wants the session's token on the ceremony POSTs below.
+    // The passkey script asks for it here when a ceremony starts. Only a
+    // same-origin page can read the answer, which is what makes this as safe
+    // as putting the token in the page.
+    auth.get("csrf-token") { _, context -> Response in
+        var response = try jsonResponse(CSRFTokenResponse(csrfToken: context.csrfToken))
+        response.headers[.cacheControl] = "no-store"
+        return response
+    }
+
     // MARK: - Login
 
     auth.post("begin-login") { _, _ -> Response in
@@ -43,7 +58,7 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
         return try jsonResponse(body)
     }
 
-    auth.post("finish-login") { request, _ -> Response in
+    auth.post("finish-login") { request, context -> Response in
         let bodyBuffer = try await request.body.collect(upTo: 1024 * 1024)
         let body = try JSONDecoder().decode(FinishLoginRequest.self, from: Data(bodyBuffer.readableBytesView))
 
@@ -86,9 +101,18 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
             expiresAt: Date().addingTimeInterval(config.session.sessionTTL)
         )
         try await session.save(on: db)
+        context.logger.notice(
+            "Session created",
+            metadata: context.authLogMetadata(
+                request,
+                ["cause": "sign-in", "session": session.id.logValue, "user": verifiedPasskey.userID.logValue]))
 
         // Callback.
         try await config.callbacks.onUserLoggedIn?(user)
+
+        // Only once nothing more can refuse the sign-in: a sign-in that
+        // fails must leave the browser's old session alone.
+        await deleteReplacedSession(request, context: context, on: db)
 
         let redirectTo = validateReturnURL(body.returnURL)
             ?? config.callbacks.postLoginRedirect(user)
@@ -144,7 +168,7 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
             return try jsonResponse(responseBody)
         }
 
-        auth.post("finish-registration") { request, _ -> Response in
+        auth.post("finish-registration") { request, context -> Response in
             let bodyBuffer = try await request.body.collect(upTo: 1024 * 1024)
             let body = try JSONDecoder().decode(
                 FinishRegistrationRequest.self, from: Data(bodyBuffer.readableBytesView)
@@ -199,6 +223,11 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
                 expiresAt: Date().addingTimeInterval(config.session.sessionTTL)
             )
             try await session.save(on: db)
+            context.logger.notice(
+                "Session created",
+                metadata: context.authLogMetadata(
+                    request, ["cause": "registration", "session": session.id.logValue, "user": userID.logValue]))
+            await deleteReplacedSession(request, context: context, on: db)
 
             // Freshly-registered user is now logged in — send them
             // wherever post-login traffic normally lands.
@@ -226,9 +255,8 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
 
         // Delete only the current session (not all sessions for this user).
         if let token = request.cookies[SessionConfiguration.cookieName]?.value {
-            try await AuthSession.query(on: db)
-                .filter(\.$token == token)
-                .delete()
+            try await deleteSession(
+                token: token, cause: "logout", request: request, context: context, on: db)
         }
 
         var response = Response.redirect(to: config.callbacks.postLogoutRedirect, type: .normal)
@@ -319,6 +347,44 @@ func completeRegistration<User: FluentAuthUser>(
     }
 }
 
+/// Delete the session a browser was using when it signed in again or
+/// registered, so the old session does not stay valid with no browser
+/// holding it. `SessionMiddleware` has already removed a cookie that has no
+/// live session, and `CSRFMiddleware` has checked the request, so a cookie
+/// seen here belongs to the caller.
+///
+/// This does not throw. By now the new session exists, and for a
+/// registration so does the account, so a failure to tidy up must not turn
+/// the response into an error. The old session is left to expire instead.
+func deleteReplacedSession(
+    _ request: Request, context: some RequestContext, on db: any Database
+) async {
+    guard let oldToken = request.cookies[SessionConfiguration.cookieName]?.value else { return }
+    do {
+        try await deleteSession(
+            token: oldToken, cause: "replaced by a new sign-in", request: request, context: context, on: db)
+    } catch {
+        // Only the kind of error: a database error's full description can
+        // quote the query, and this query was looked up by session token.
+        context.logger.warning(
+            "Replaced session not deleted",
+            metadata: context.authLogMetadata(request, ["error": "\(type(of: error))"]))
+    }
+}
+
+/// Delete the session with the given token, if there is one, and log whose
+/// it was and why it went.
+func deleteSession(
+    token: String, cause: Logger.MetadataValue, request: Request, context: some RequestContext, on db: any Database
+) async throws {
+    guard let session = try await AuthSession.query(on: db).filter(\.$token == token).first() else { return }
+    try await session.delete(on: db)
+    context.logger.notice(
+        "Session deleted",
+        metadata: context.authLogMetadata(
+            request, ["cause": cause, "session": session.id.logValue, "user": session.userID.logValue]))
+}
+
 // MARK: - Request/Response Types
 
 struct BeginLoginResponse: Codable, ResponseEncodable {
@@ -341,6 +407,11 @@ struct BeginRegistrationRequest: Codable {
     let displayName: String
     let email: String
     let invitationToken: String
+}
+
+struct CSRFTokenResponse: Codable, ResponseEncodable {
+    /// The session's CSRF token, or absent when the caller has no session.
+    let csrfToken: String?
 }
 
 struct BeginRegistrationResponse: Codable, ResponseEncodable {
