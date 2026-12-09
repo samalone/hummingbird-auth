@@ -49,6 +49,9 @@ The passkey ceremony POSTs are not exempt from CSRF. A browser that already has 
 ### Registration Is Verify-Then-Write
 `finish-registration` verifies the passkey (`PasskeyService.verifyRegistration`) before it writes anything, then creates the user, consumes the invitation and stores the passkey in one transaction (`completeRegistration` in `AuthRouteInstaller.swift`). A failed or forged registration therefore leaves no user row and does not use up the invitation. `InvitationService.consumeInvitation` is a conditional `UPDATE`, so a registration that loses a race for an invitation is rolled back. An existing account with no passkey can only be adopted through an invitation addressed to its email.
 
+### One Passkey Algorithm List
+`PasskeyConfiguration.algorithms` is a single ordered list of `PasskeyAlgorithm` (Core, raw value = COSE identifier). `PasskeyService` offers it to the browser at begin-registration and passes the same list to swift-webauthn when it verifies a new passkey and at every sign-in, so nothing outside the list can register or sign in, whatever the browser sends. The default is ML-DSA-65, ML-DSA-87, ES256 (`.postQuantumPreferred`). ML-DSA is dropped on a platform that cannot verify it, and an empty list refuses everything. Never call swift-webauthn's `finishRegistration` or `finishAuthentication` without the list: their defaults accept nine classical algorithms. Removing an algorithm locks out passkeys already stored with it.
+
 ### Base64URL Normalization
 WebAuthn libraries inconsistently use standard base64 and base64url. All credential IDs and challenges are normalized to base64url via `normalizeToBase64URL()` in `Utilities.swift` before storage. See the `feedback_base64_normalization` memory for context.
 
@@ -60,6 +63,7 @@ Sources/
     AuthUser.swift              # AuthUser protocol
     AuthRequestContext.swift    # Context protocol + AuthenticatedContext + AdminContext
     AuthConfiguration.swift     # All config types (Passkey, Session, Invitation, Callbacks)
+    PasskeyAlgorithm.swift      # PasskeyAlgorithm enum (COSE identifiers) and the default list
     FlashMessage.swift          # Session-persisted notification messages
     ViewModels.swift            # ProfileViewModel, AdminUserViewModel, AdminInvitationViewModel
     Utilities.swift             # generateSecureToken(), base64url encode/decode

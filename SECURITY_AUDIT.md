@@ -78,3 +78,11 @@ Found while moving to swift-webauthn `1.0.0-beta.4-edgewood.4`. Tracked as `humm
 - [ ] **Two simultaneous first registrations can both become admin** — The empty-table check and the insert are separate statements, and under READ COMMITTED neither transaction sees the other's uncommitted user. It needs two different invitations used within the same moment on an install with no users. Closing it needs a table lock or an advisory lock, which Fluent does not expose portably. Tracked as `hummingbird-auth-6m2`.
 
 - [ ] **OAuth authorization codes are consumed by fetch-then-save** — `OAuthService.swift` `exchangeCodeForToken`. Same pattern as the invitation race: two concurrent exchanges of one code can both read it as unconsumed. The "Auth code replay via TOCTOU race" item above is marked fixed but is not atomic. Tracked as `hummingbird-auth-7w1`.
+
+## Passkey Algorithms — 2026-12-09
+
+Tracked as `hummingbird-auth-2z4`.
+
+### Medium (fixed)
+
+- [x] **Registration and sign-in accepted algorithms the library never offered** — `PasskeyService.swift`. `beginRegistration` offered the browser ES256 only, but `verifyRegistration` and `finishAuthentication` passed no algorithm list to swift-webauthn, whose defaults accept nine classical algorithms. A client that ignored the offered list could enrol an RSA or P-384/P-521 passkey and sign in with it. Fixed: `PasskeyConfiguration.algorithms` is one ordered list, offered at registration and enforced at verification and at every sign-in. The default is ML-DSA-65, ML-DSA-87, ES256. All 12 passkeys in the prospero, entwine and life-balance databases were ES256 on 2026-12-09, so the tighter sign-in check locks nobody out.

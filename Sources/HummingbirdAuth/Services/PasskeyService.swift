@@ -9,6 +9,9 @@ public enum PasskeyError: Error, Sendable {
     case challengeNotFound
     case challengeExpired
     case invalidChallenge
+    /// No passkey can be created or used, because the configured algorithm
+    /// list is empty or names only algorithms this platform cannot verify.
+    case noAlgorithmsAvailable
 }
 
 /// A passkey whose registration response has been verified but which has not
@@ -34,11 +37,53 @@ public struct PasskeyService: Sendable {
     private let logger: Logger
     private let challengeTTL: TimeInterval
 
+    /// The algorithms this service offers and accepts, most preferred first:
+    /// ``PasskeyConfiguration/algorithms`` without duplicates and without the
+    /// algorithms this platform cannot verify.
+    ///
+    /// The same list is offered at registration and enforced when a new
+    /// passkey is verified and at every sign-in.
+    public let algorithms: [PasskeyAlgorithm]
+
+    private var coseAlgorithms: [COSEAlgorithmIdentifier] {
+        algorithms.compactMap { COSEAlgorithmIdentifier(rawValue: $0.rawValue) }
+    }
+
+    /// Reduce a configured list to the algorithms this platform can verify,
+    /// keeping the configured order.
+    ///
+    /// - Parameter verifiable: What the platform can verify. The default is
+    ///   swift-webauthn's own preferred set, which holds ML-DSA only where
+    ///   the platform can verify it, so it doubles as the availability check.
+    ///   Tests pass another set to stand in for an older operating system.
+    static func verifiableAlgorithms(
+        _ configured: [PasskeyAlgorithm],
+        verifiable: Set<COSEAlgorithmIdentifier> = .postQuantumPreferred
+    ) -> [PasskeyAlgorithm] {
+        var seen = Set<PasskeyAlgorithm>()
+        return configured.filter { algorithm in
+            guard let cose = COSEAlgorithmIdentifier(rawValue: algorithm.rawValue) else { return false }
+            return verifiable.contains(cose) && seen.insert(algorithm).inserted
+        }
+    }
+
     public init(
         db: Database,
         logger: Logger,
         config: PasskeyConfiguration
     ) {
+        self.algorithms = Self.verifiableAlgorithms(config.algorithms)
+        let dropped = Set(config.algorithms).subtracting(algorithms)
+        if !dropped.isEmpty {
+            // A notice, not a warning: the default list names ML-DSA, and an
+            // older Apple OS leaving it out is expected.
+            logger.notice(
+                "Passkey algorithms this platform cannot verify were left out",
+                metadata: ["algorithms": "\(dropped.map(\.rawValue).sorted())"])
+        }
+        if algorithms.isEmpty {
+            logger.error("No passkey algorithm is available: every registration and sign-in will be refused")
+        }
         self.webAuthn = WebAuthnManager(
             configuration: WebAuthnManager.Configuration(
                 relyingPartyID: config.relyingPartyID,
@@ -59,6 +104,9 @@ public struct PasskeyService: Sendable {
         displayName: String,
         invitationToken: String? = nil
     ) async throws -> PublicKeyCredentialCreationOptions {
+        // A browser given an empty list falls back to its own defaults, so
+        // an empty list has to stop here rather than be sent.
+        guard !algorithms.isEmpty else { throw PasskeyError.noAlgorithmsAvailable }
 
         let options = webAuthn.beginRegistration(
             user: PublicKeyCredentialUserEntity(
@@ -66,9 +114,7 @@ public struct PasskeyService: Sendable {
                 name: username,
                 displayName: displayName
             ),
-            publicKeyCredentialParameters: [
-                .init(type: .publicKey, alg: .algES256),
-            ]
+            publicKeyCredentialParameters: coseAlgorithms.map { .init(type: .publicKey, alg: $0) }
         )
 
         // Store the challenge with registration context bound to it.
@@ -88,6 +134,9 @@ public struct PasskeyService: Sendable {
 
     /// Verify a registration response without storing anything.
     ///
+    /// A passkey whose algorithm is not in ``algorithms`` is refused, whatever
+    /// the browser was offered.
+    ///
     /// Callers that create a user for the new passkey should verify first and
     /// write afterwards, so that a response that fails verification leaves
     /// nothing behind. Pass the result to ``storeCredential(_:userID:name:on:)``.
@@ -98,6 +147,7 @@ public struct PasskeyService: Sendable {
         let credential = try await webAuthn.finishRegistration(
             challenge: challenge,
             credentialCreationData: credentialCreationData,
+            supportedPublicKeyAlgorithms: coseAlgorithms.map { .init(type: .publicKey, alg: $0) },
             confirmCredentialIDNotRegisteredYet: { credentialID in
                 let count = try await PasskeyCredential.query(on: db)
                     .filter(\.$credentialID == credentialID)
@@ -154,6 +204,9 @@ public struct PasskeyService: Sendable {
     // MARK: - Authentication
 
     public func beginAuthentication() async throws -> PublicKeyCredentialRequestOptions {
+        // No stored passkey could pass, so don't issue a challenge for one.
+        guard !algorithms.isEmpty else { throw PasskeyError.noAlgorithmsAvailable }
+
         try? await PasskeyChallenge.cleanupExpired(on: db)
 
         let options = webAuthn.beginAuthentication()
@@ -169,6 +222,10 @@ public struct PasskeyService: Sendable {
         return options
     }
 
+    /// Verify a sign-in response against a stored passkey.
+    ///
+    /// A stored passkey whose algorithm is not in ``algorithms`` is refused
+    /// before its signature is checked.
     public func finishAuthentication(
         expectedChallenge: [UInt8],
         credential: AuthenticationCredential,
@@ -179,7 +236,8 @@ public struct PasskeyService: Sendable {
             credential: credential,
             expectedChallenge: expectedChallenge,
             credentialPublicKey: credentialPublicKey,
-            credentialCurrentSignCount: credentialCurrentSignCount
+            credentialCurrentSignCount: credentialCurrentSignCount,
+            allowedAlgorithms: Set(coseAlgorithms)
         )
 
         // Update sign count.

@@ -127,7 +127,7 @@ struct SignedInCeremonyTests {
                 json: [
                     "challengeBase64": encodeBase64URL(Data(challenge)),
                     "credentialJSON": try authenticator.assertionCredentialJSON(
-                        challenge: challenge, signingKey: .init()),
+                        challenge: challenge, signedBy: SoftwareAuthenticator()),
                 ])
             #expect(finish.status != .ok)
             #expect(try await AuthSession.query(on: app.db).all().map(\.token) == [old.token])

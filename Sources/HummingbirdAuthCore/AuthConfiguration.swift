@@ -49,16 +49,31 @@ public struct PasskeyConfiguration: Sendable {
     public var relyingPartyOrigin: String
     public var challengeTTL: TimeInterval
 
+    /// The signature algorithms a passkey may use, most preferred first.
+    ///
+    /// This one list is offered to the browser when a passkey is created, and
+    /// enforced when the new passkey is verified and again at every sign-in.
+    /// A passkey whose algorithm is not in the list is refused, including one
+    /// that was registered before the algorithm was removed, so count your
+    /// stored passkeys by algorithm before you take one out. An empty list
+    /// refuses every passkey.
+    ///
+    /// ML-DSA is left out on an operating system that cannot verify it
+    /// (Apple platforms before the 26 releases).
+    public var algorithms: [PasskeyAlgorithm]
+
     public init(
         relyingPartyID: String,
         relyingPartyName: String,
         relyingPartyOrigin: String,
-        challengeTTL: TimeInterval = 300
+        challengeTTL: TimeInterval = 300,
+        algorithms: [PasskeyAlgorithm] = .postQuantumPreferred
     ) {
         self.relyingPartyID = relyingPartyID
         self.relyingPartyName = relyingPartyName
         self.relyingPartyOrigin = relyingPartyOrigin
         self.challengeTTL = challengeTTL
+        self.algorithms = algorithms
     }
 }
 

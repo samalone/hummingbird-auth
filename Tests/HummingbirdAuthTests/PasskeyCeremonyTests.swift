@@ -72,6 +72,50 @@ struct PasskeyTestApp: Sendable {
             challenge: challenge, credentialJSON: authenticator.registrationCredentialJSON(challenge: challenge))
     }
 
+    /// The COSE algorithm identifiers a begin-registration response offers
+    /// the browser, in the order it offers them.
+    func offeredAlgorithms(email: String = "offer@example.com") async throws -> [Int] {
+        struct Body: Decodable {
+            struct Options: Decodable {
+                struct Parameter: Decodable { let alg: Int }
+                let pubKeyCredParams: [Parameter]
+            }
+            let publicKey: Options
+        }
+        let invitation = try await createInvitation()
+        let response = try await beginRegistration(email: email, token: invitation.token)
+        try #require(response.status == .ok)
+        return try JSONDecoder().decode(Body.self, from: Data(buffer: response.body)).publicKey.pubKeyCredParams.map(\.alg)
+    }
+
+    /// Store a registration challenge directly, as begin-registration would
+    /// have, for an app that refuses to begin one.
+    func storeRegistrationChallenge(email: String) async throws -> [UInt8] {
+        let invitation = try await createInvitation()
+        let challenge = (0..<32).map { _ in UInt8.random(in: .min ... .max) }
+        try await PasskeyChallenge(
+            challenge: encodeBase64URL(Data(challenge)),
+            type: .registration,
+            expiresAt: Date().addingTimeInterval(300),
+            registrationEmail: email,
+            registrationDisplayName: "Test User",
+            registrationInvitationToken: invitation.token
+        ).save(on: db)
+        return challenge
+    }
+
+    /// Store a sign-in challenge directly, as begin-login would have, for an
+    /// app that refuses to begin one.
+    func storeLoginChallenge() async throws -> [UInt8] {
+        let challenge = (0..<32).map { _ in UInt8.random(in: .min ... .max) }
+        try await PasskeyChallenge(
+            challenge: encodeBase64URL(Data(challenge)),
+            type: .authentication,
+            expiresAt: Date().addingTimeInterval(300)
+        ).save(on: db)
+        return challenge
+    }
+
     func loginChallenge() async throws -> [UInt8] {
         let response = try await client.execute(uri: "/auth/begin-login", method: .post)
         try #require(response.status == .ok)
@@ -120,7 +164,7 @@ struct PasskeyTestApp: Sendable {
 }
 
 /// Whether a response signs the caller in: a 200 that sets the session cookie.
-private func establishesSession(_ response: TestResponse) -> Bool {
+func establishesSession(_ response: TestResponse) -> Bool {
     response.status == .ok
         && response.headers[values: .setCookie].contains { $0.hasPrefix("\(SessionConfiguration.cookieName)=") }
 }
@@ -132,9 +176,12 @@ private func establishesSession(_ response: TestResponse) -> Bool {
 ///     is how an app turns registration off.
 ///   - challengeTTL: How long a challenge stays valid. A negative value
 ///     makes every challenge expire as soon as it is issued.
+///   - algorithms: The passkey algorithms to configure, or `nil` for the
+///     library's default list.
 func withPasskeyApp(
     invitations: Bool = true,
     challengeTTL: TimeInterval = 300,
+    algorithms: [PasskeyAlgorithm]? = nil,
     _ testBody: @Sendable (PasskeyTestApp) async throws -> Void
 ) async throws {
     var mutableLogger = Logger(label: "hb-auth-passkey-tests")
@@ -150,6 +197,7 @@ func withPasskeyApp(
 
     var passkey = PasskeyTestApp.passkeyConfiguration
     passkey.challengeTTL = challengeTTL
+    if let algorithms { passkey.algorithms = algorithms }
     let config = AuthConfiguration<TestUser>(
         passkey: passkey,
         invitations: invitations ? InvitationConfiguration() : nil
@@ -747,7 +795,7 @@ struct PasskeySignInTests {
             let response = try await app.finishLogin(
                 challenge: challenge,
                 credentialJSON: try authenticator.assertionCredentialJSON(
-                    challenge: challenge, signingKey: P256.Signing.PrivateKey()))
+                    challenge: challenge, signedBy: SoftwareAuthenticator()))
             #expect(!establishesSession(response))
             #expect(try await app.sessionCount() == 1)
         }
@@ -776,7 +824,9 @@ struct PasskeySignInTests {
 
 /// These call `PasskeyService` directly, because the routes do not yet say
 /// why a ceremony failed. They pin the swift-webauthn behaviour this library
-/// relies on to keep weak stored keys from signing in.
+/// relies on to keep weak stored keys from signing in. The service is
+/// configured to accept RS256, which the default list leaves out, so that the
+/// RSA checks themselves are what refuse the keys.
 @Suite("Passkey sign-in with a weak stored key")
 struct PasskeyWeakStoredKeyTests {
 
@@ -787,7 +837,9 @@ struct PasskeyWeakStoredKeyTests {
             let credential = try JSONDecoder().decode(
                 AuthenticationCredential.self,
                 from: Data(try authenticator.assertionCredentialJSON(challenge: challenge).utf8))
-            let service = PasskeyService(db: app.db, logger: app.logger, config: PasskeyTestApp.passkeyConfiguration)
+            var config = PasskeyTestApp.passkeyConfiguration
+            config.algorithms = [.es256, .rs256]
+            let service = PasskeyService(db: app.db, logger: app.logger, config: config)
             _ = try await service.finishAuthentication(
                 expectedChallenge: challenge,
                 credential: credential,
