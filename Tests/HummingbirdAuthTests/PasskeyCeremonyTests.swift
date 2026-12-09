@@ -104,6 +104,18 @@ struct PasskeyTestApp: Sendable {
         return challenge
     }
 
+    /// Store a sign-in challenge directly, as begin-login would have, for an
+    /// app that refuses to begin one.
+    func storeLoginChallenge() async throws -> [UInt8] {
+        let challenge = (0..<32).map { _ in UInt8.random(in: .min ... .max) }
+        try await PasskeyChallenge(
+            challenge: encodeBase64URL(Data(challenge)),
+            type: .authentication,
+            expiresAt: Date().addingTimeInterval(300)
+        ).save(on: db)
+        return challenge
+    }
+
     func loginChallenge() async throws -> [UInt8] {
         let response = try await client.execute(uri: "/auth/begin-login", method: .post)
         try #require(response.status == .ok)

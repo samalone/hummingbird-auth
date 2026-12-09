@@ -37,7 +37,12 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
     // MARK: - Login
 
     auth.post("begin-login") { _, _ -> Response in
-        let options = try await passkeyService.beginAuthentication()
+        let options: PublicKeyCredentialRequestOptions
+        do {
+            options = try await passkeyService.beginAuthentication()
+        } catch PasskeyError.noAlgorithmsAvailable {
+            throw HTTPError(.serviceUnavailable, message: "Passkey sign-in is not available")
+        }
         let challengeBase64 = encodeBase64URL(Data(options.challenge))
         let body = BeginLoginResponse(publicKey: options, challengeBase64: challengeBase64)
         return try jsonResponse(body)
@@ -130,12 +135,19 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
             }
 
             let tempUserID = UUID()
-            let options = try await passkeyService.beginRegistration(
-                userID: tempUserID,
-                username: body.email,
-                displayName: body.displayName,
-                invitationToken: body.invitationToken
-            )
+            let options: PublicKeyCredentialCreationOptions
+            do {
+                options = try await passkeyService.beginRegistration(
+                    userID: tempUserID,
+                    username: body.email,
+                    displayName: body.displayName,
+                    invitationToken: body.invitationToken
+                )
+            } catch PasskeyError.noAlgorithmsAvailable {
+                // A configuration fault, not a server crash: say so, rather
+                // than let it surface as a bare 500.
+                throw HTTPError(.serviceUnavailable, message: "Passkey registration is not available")
+            }
 
             let challengeBase64 = encodeBase64URL(Data(options.challenge))
             let responseBody = BeginRegistrationResponse(

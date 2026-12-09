@@ -9,8 +9,8 @@ public enum PasskeyError: Error, Sendable {
     case challengeNotFound
     case challengeExpired
     case invalidChallenge
-    /// No passkey can be created, because the configured algorithm list is
-    /// empty or names only algorithms this platform cannot verify.
+    /// No passkey can be created or used, because the configured algorithm
+    /// list is empty or names only algorithms this platform cannot verify.
     case noAlgorithmsAvailable
 }
 
@@ -75,7 +75,9 @@ public struct PasskeyService: Sendable {
         self.algorithms = Self.verifiableAlgorithms(config.algorithms)
         let dropped = Set(config.algorithms).subtracting(algorithms)
         if !dropped.isEmpty {
-            logger.warning(
+            // A notice, not a warning: the default list names ML-DSA, and an
+            // older Apple OS leaving it out is expected.
+            logger.notice(
                 "Passkey algorithms this platform cannot verify were left out",
                 metadata: ["algorithms": "\(dropped.map(\.rawValue).sorted())"])
         }
@@ -202,6 +204,9 @@ public struct PasskeyService: Sendable {
     // MARK: - Authentication
 
     public func beginAuthentication() async throws -> PublicKeyCredentialRequestOptions {
+        // No stored passkey could pass, so don't issue a challenge for one.
+        guard !algorithms.isEmpty else { throw PasskeyError.noAlgorithmsAvailable }
+
         try? await PasskeyChallenge.cleanupExpired(on: db)
 
         let options = webAuthn.beginAuthentication()

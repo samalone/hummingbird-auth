@@ -287,7 +287,7 @@ struct PasskeyEmptyAlgorithmListTests {
         try await withPasskeyApp(algorithms: []) { app in
             let invitation = try await app.createInvitation()
             let response = try await app.beginRegistration(email: "ada@example.com", token: invitation.token)
-            #expect(response.status != .ok)
+            #expect(response.status == .serviceUnavailable)
             #expect(try await PasskeyChallenge.query(on: app.db).count() == 0)
         }
     }
@@ -317,17 +317,40 @@ struct PasskeyEmptyAlgorithmListTests {
         }
     }
 
-    @Test("A stored ES256 passkey cannot sign in")
+    @Test("No sign-in can begin, and no challenge is issued")
+    func cannotBeginSignIn() async throws {
+        try await withPasskeyApp(algorithms: []) { app in
+            let response = try await app.client.execute(uri: "/auth/begin-login", method: .post)
+            #expect(response.status == .serviceUnavailable)
+            #expect(try await PasskeyChallenge.query(on: app.db).count() == 0)
+        }
+    }
+
+    @Test("A stored ES256 passkey cannot sign in even with a valid challenge")
     func cannotSignIn() async throws {
         try await withPasskeyApp(algorithms: []) { app in
             let authenticator = SoftwareAuthenticator()
             try await app.storeCredential(id: authenticator.credentialID, cosePublicKey: authenticator.cosePublicKey)
 
-            let challenge = try await app.loginChallenge()
+            let challenge = try await app.storeLoginChallenge()
             let response = try await app.finishLogin(
                 challenge: challenge, credentialJSON: try authenticator.assertionCredentialJSON(challenge: challenge))
             #expect(!establishesSession(response))
             #expect(try await app.sessionCount() == 0)
+        }
+    }
+
+    /// The control for the test above: the stored challenge is a good one.
+    @Test("The same stored sign-in challenge signs in when ES256 is listed")
+    func storedLoginChallengeIsValid() async throws {
+        try await withPasskeyApp(algorithms: [.es256]) { app in
+            let authenticator = SoftwareAuthenticator()
+            try await app.storeCredential(id: authenticator.credentialID, cosePublicKey: authenticator.cosePublicKey)
+
+            let challenge = try await app.storeLoginChallenge()
+            let response = try await app.finishLogin(
+                challenge: challenge, credentialJSON: try authenticator.assertionCredentialJSON(challenge: challenge))
+            #expect(establishesSession(response))
         }
     }
 }

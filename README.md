@@ -127,7 +127,10 @@ PasskeyConfiguration(
 A passkey whose algorithm is not in the list cannot register or sign in, so
 check which algorithms your stored passkeys use before you remove one. An
 empty list refuses every passkey. An ML-DSA-65 public key is about 2 KB and a
-signature about 3.3 KB, where an ES256 key is under 100 bytes.
+signature about 3.3 KB, where an ES256 key is under 100 bytes. The library's
+`public_key` column is a Fluent `.string`, which is unbounded text on Postgres
+and SQLite; on a database that gives `.string` a length limit, widen that
+column before you allow ML-DSA.
 
 ### 5. Add login and registration pages
 
