@@ -32,7 +32,10 @@ The library does NOT own the User model. Apps provide their own Fluent model con
 The session cookie name is fixed as `hb-auth` (see `SessionConfiguration.cookieName`). Cookie path is configurable for multi-app domains with path-based ingress routing.
 
 ### Dead Session Cookies
-A session cookie that matches no live session is dropped by `SessionMiddleware`: it removes the cookie from the request it passes on and expires it in the response (unless the response sets a new session cookie). This is what lets `CSRFMiddleware` keep deciding by the cookie's presence. Do not "fix" a CSRF refusal by making `CSRFMiddleware` skip when `context.csrfToken` is nil: an app that installed the two middlewares in the wrong order would then have no CSRF check at all, where today it fails closed.
+A session cookie that matches no live session, or whose session's user can no longer be loaded, is dropped by `SessionMiddleware`: it removes the cookie from the request it passes on, so the rest of the app sees a request with no session cookie. When the browser sends several session cookies (after a cookie path change), the first with a live session is kept and the others removed. This is what lets `CSRFMiddleware` keep deciding by the cookie's presence. Two things not to do:
+
+- Do not make `CSRFMiddleware` skip when `context.csrfToken` is nil. An app that installed the two middlewares in the wrong order would then have no CSRF check at all, where today it fails closed.
+- Do not expire the dead cookie in the response. A cookie is expired by name and path, not value, so a slow response could remove the new cookie a sign-in has just set.
 
 ### Masquerade
 `SessionMiddleware` populates `context.masqueradingAs` and `context.realUserID` from the session's masquerade fields. `AdminContext` allows access when `realUserID != nil` (the real user started as admin). `AuthenticatedContext` passes masquerade state through from the parent context.

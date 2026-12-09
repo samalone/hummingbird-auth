@@ -27,7 +27,15 @@ struct StaleCookieTestApp: Sendable {
     struct Seen: Decodable, Equatable {
         /// The names of the cookies the handler could read.
         let cookies: [String]
+        /// The values of the session cookies among them.
+        let sessionTokens: [String]
         let signedIn: Bool
+
+        init(cookies: [String], sessionTokens: [String] = [], signedIn: Bool) {
+            self.cookies = cookies
+            self.sessionTokens = sessionTokens
+            self.signedIn = signedIn
+        }
     }
 
     func cookieHeader(_ token: String) -> HTTPFields {
@@ -45,7 +53,7 @@ struct StaleCookieTestApp: Sendable {
         try JSONDecoder().decode(Seen.self, from: Data(buffer: response.body))
     }
 
-    /// Store a session and return its cookie token.
+    /// Store a session for a new user and return it.
     func storeSession(expiresIn: TimeInterval) async throws -> AuthSession {
         let user = TestUser(displayName: "Session", email: "\(UUID().uuidString)@example.com")
         try await user.save(on: db)
@@ -59,12 +67,6 @@ struct StaleCookieTestApp: Sendable {
 /// The `Set-Cookie` values in a response that are for the session cookie.
 private func sessionSetCookies(_ response: TestResponse) -> [String] {
     response.headers[values: .setCookie].filter { $0.hasPrefix("\(SessionConfiguration.cookieName)=") }
-}
-
-/// Whether a response tells the browser to drop the session cookie.
-private func expiresSessionCookie(_ response: TestResponse) -> Bool {
-    let cookies = sessionSetCookies(response)
-    return cookies.count == 1 && cookies[0].contains("Max-Age=0")
 }
 
 /// - Parameter sessionMiddleware: Pass `false` to leave `SessionMiddleware`
@@ -98,10 +100,14 @@ private func withStaleCookieApp(
     installAuthRoutes(on: router, db: db, config: config, logger: logger)
 
     let report: @Sendable (Request, TestContext) throws -> Response = { request, context in
-        let names = request.headers[values: .cookie]
+        let pairs = request.headers[values: .cookie]
             .flatMap { $0.split(separator: ";") }
-            .map { String($0.drop(while: \.isWhitespace).prefix { $0 != "=" }) }
-        let body = try JSONSerialization.data(withJSONObject: ["cookies": names, "signedIn": context.user != nil])
+            .map { $0.drop(while: \.isWhitespace).split(separator: "=", maxSplits: 1).map(String.init) }
+        let body = try JSONSerialization.data(withJSONObject: [
+            "cookies": pairs.map { $0[0] },
+            "sessionTokens": pairs.filter { $0[0] == SessionConfiguration.cookieName }.map { $0.count > 1 ? $0[1] : "" },
+            "signedIn": context.user != nil,
+        ])
         return Response(status: .ok, body: .init(byteBuffer: ByteBuffer(bytes: body)))
     }
     router.get("/seen") { request, context in try report(request, context) }
@@ -158,7 +164,6 @@ struct StaleSessionCookieTests {
             let session = try await app.storeSession(expiresIn: -60)
             let response = try await app.post("/auth/begin-login", headers: app.cookieHeader(session.token))
             #expect(response.status == .ok)
-            #expect(expiresSessionCookie(response))
         }
     }
 
@@ -185,8 +190,6 @@ struct StaleSessionCookieTests {
                 ])
             #expect(finish.status == .ok)
 
-            // The stale cookie must not be expired here: that would also
-            // remove the cookie this response has just set.
             let cookies = sessionSetCookies(finish)
             try #require(cookies.count == 1)
             #expect(!cookies[0].contains("Max-Age=0"))
@@ -195,22 +198,20 @@ struct StaleSessionCookieTests {
         }
     }
 
-    @Test("The response tells the browser to drop it", arguments: [HTTPRequest.Method.get, .post])
-    func cookieIsExpired(method: HTTPRequest.Method) async throws {
+    /// Expiring it would be tidier, but a cookie is expired by name and
+    /// path, so a slow response could remove the cookie a sign-in has set in
+    /// the meantime.
+    @Test("The response leaves the browser's cookie alone", arguments: [HTTPRequest.Method.get, .post])
+    func cookieIsNotExpired(method: HTTPRequest.Method) async throws {
         try await withStaleCookieApp { app in
             let response = try await app.client.execute(
                 uri: "/seen", method: method, headers: app.cookieHeader("no-such-session"))
             #expect(response.status == .ok)
-            #expect(expiresSessionCookie(response))
-        }
-    }
+            #expect(sessionSetCookies(response).isEmpty)
 
-    @Test("An error response tells the browser to drop it too")
-    func cookieIsExpiredOnError() async throws {
-        try await withStaleCookieApp { app in
-            let response = try await app.post("/refuse", headers: app.cookieHeader("no-such-session"))
-            #expect(response.status == .conflict)
-            #expect(expiresSessionCookie(response))
+            let refused = try await app.post("/refuse", headers: app.cookieHeader("no-such-session"))
+            #expect(refused.status == .conflict)
+            #expect(sessionSetCookies(refused).isEmpty)
         }
     }
 
@@ -226,6 +227,32 @@ struct StaleSessionCookieTests {
             let alone = try await app.client.execute(
                 uri: "/seen", method: .post, headers: app.cookieHeader("no-such-session"))
             #expect(try app.seen(alone) == .init(cookies: [], signedIn: false))
+        }
+    }
+
+    @Test("It is removed when it arrives in a Cookie header of its own")
+    func separateCookieHeaders() async throws {
+        try await withStaleCookieApp { app in
+            var headers: HTTPFields = [.cookie: "theme=dark"]
+            headers.append(HTTPField(name: .cookie, value: "\(SessionConfiguration.cookieName)=no-such-session"))
+            let response = try await app.client.execute(uri: "/seen", method: .post, headers: headers)
+            #expect(try app.seen(response) == .init(cookies: ["theme"], signedIn: false))
+        }
+    }
+
+    @Test("A session masquerading as a user who no longer exists does not block sign-in")
+    func masqueradeTargetGone() async throws {
+        try await withStaleCookieApp { app in
+            let session = try await app.storeSession(expiresIn: 3600)
+            session.masqueradeUserID = UUID()
+            session.realUserID = session.userID
+            try await session.save(on: app.db)
+
+            let seen = try await app.client.execute(uri: "/seen", method: .get, headers: app.cookieHeader(session.token))
+            #expect(try app.seen(seen) == .init(cookies: [], signedIn: false))
+
+            let response = try await app.post("/auth/begin-login", headers: app.cookieHeader(session.token))
+            #expect(response.status == .ok)
         }
     }
 
@@ -250,8 +277,53 @@ struct LiveSessionCookieTests {
             let session = try await app.storeSession(expiresIn: 3600)
             let response = try await app.client.execute(
                 uri: "/seen", method: .get, headers: app.cookieHeader(session.token))
-            #expect(try app.seen(response) == .init(cookies: [SessionConfiguration.cookieName], signedIn: true))
+            #expect(
+                try app.seen(response)
+                    == .init(cookies: [SessionConfiguration.cookieName], sessionTokens: [session.token], signedIn: true))
             #expect(sessionSetCookies(response).isEmpty)
+        }
+    }
+
+    /// A browser sends two session cookies after the cookie path changes:
+    /// the old path's and the new path's.
+    @Test(
+        "It is the one used when a dead cookie arrives with it, in either order",
+        arguments: [true, false])
+    func deadCookieDoesNotHideIt(deadFirst: Bool) async throws {
+        try await withStaleCookieApp { app in
+            let name = SessionConfiguration.cookieName
+            let session = try await app.storeSession(expiresIn: 3600)
+            let pairs = ["\(name)=no-such-session", "\(name)=\(session.token)"]
+            let cookie = (deadFirst ? pairs : pairs.reversed()).joined(separator: "; ")
+
+            let response = try await app.client.execute(
+                uri: "/seen", method: .get, headers: [.cookie: "theme=dark; \(cookie)"])
+            #expect(
+                try app.seen(response) == .init(cookies: ["theme", name], sessionTokens: [session.token], signedIn: true))
+
+            // CSRF is enforced against the live session, not skipped.
+            let refused = try await app.post("/seen", headers: [.cookie: cookie])
+            #expect(refused.status == .forbidden)
+            let allowed = try await app.post("/seen", headers: [.cookie: cookie, .csrfToken: session.csrfToken])
+            #expect(allowed.status == .ok)
+        }
+    }
+
+    @Test("The first of two live sessions is the one used")
+    func firstLiveSessionWins() async throws {
+        try await withStaleCookieApp { app in
+            let name = SessionConfiguration.cookieName
+            let first = try await app.storeSession(expiresIn: 3600)
+            let second = try await app.storeSession(expiresIn: 3600)
+            let cookie = "\(name)=\(first.token); \(name)=\(second.token)"
+
+            let response = try await app.client.execute(uri: "/seen", method: .get, headers: [.cookie: cookie])
+            #expect(try app.seen(response) == .init(cookies: [name], sessionTokens: [first.token], signedIn: true))
+
+            let wrongToken = try await app.post("/seen", headers: [.cookie: cookie, .csrfToken: second.csrfToken])
+            #expect(wrongToken.status == .forbidden)
+            let rightToken = try await app.post("/seen", headers: [.cookie: cookie, .csrfToken: first.csrfToken])
+            #expect(rightToken.status == .ok)
         }
     }
 
