@@ -79,6 +79,8 @@ public struct InvitationService: Sendable {
     ///   the winner is identified by reading back who consumed the
     ///   invitation. Two concurrent calls for the *same* account therefore
     ///   both succeed, which still leaves the invitation with one account.
+    ///   A caller that grants something per call rather than per account
+    ///   must check for that itself after this returns.
     @discardableResult
     public func consumeInvitation(
         _ invitation: Invitation,

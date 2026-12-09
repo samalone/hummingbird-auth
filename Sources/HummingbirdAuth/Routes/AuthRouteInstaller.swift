@@ -244,9 +244,13 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
 /// Create the account for a verified passkey registration.
 ///
 /// The user, the invitation's consumption and the passkey are written in one
-/// transaction, so a registration either happens completely or leaves nothing
-/// behind. In particular, a request that loses a race for the invitation is
-/// rolled back, and cannot keep an account it was not invited to create.
+/// transaction, so the account is either created completely or not at all.
+/// In particular, a request that loses a race for the invitation is rolled
+/// back, and cannot keep an account it was not invited to create.
+///
+/// The caller's `onUserRegistered` callback and the new session come after
+/// the transaction commits. If either fails the account still exists, and the
+/// user can sign in with the passkey they just registered.
 ///
 /// - Parameter invitation: The invitation being used. It may be stale: it is
 ///   consumed with a conditional update, which fails if another registration
@@ -265,7 +269,9 @@ func completeRegistration<User: FluentAuthUser>(
 ) async throws -> (user: User, invitation: ConsumedInvitation) {
     try await db.transaction { transaction in
         let user: User
+        var adoptedExistingAccount = false
         if var existing = try await User.findByEmail(email, on: transaction) {
+            adoptedExistingAccount = true
             let credentialCount = try await PasskeyCredential.query(on: transaction)
                 .filter(\.$userID == existing.requireID())
                 .count()
@@ -296,6 +302,18 @@ func completeRegistration<User: FluentAuthUser>(
         let consumedInvitation = try await invitationService.consumeInvitation(
             invitation, consumedByID: userID, on: transaction
         )
+        // Two registrations adopting the same account through the same
+        // invitation both pass `consumeInvitation`, which only tells accounts
+        // apart. The second has by now waited for the first to commit, so
+        // count again: the invitation grants the account one passkey.
+        if adoptedExistingAccount {
+            let credentialCount = try await PasskeyCredential.query(on: transaction)
+                .filter(\.$userID == userID)
+                .count()
+            guard credentialCount == 0 else {
+                throw HTTPError(.conflict, message: "A user with this email already exists")
+            }
+        }
         try await passkeyService.storeCredential(passkey, userID: userID, name: "Passkey", on: transaction)
         return (user, consumedInvitation)
     }

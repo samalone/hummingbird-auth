@@ -71,7 +71,7 @@ Found while moving to swift-webauthn `1.0.0-beta.4-edgewood.4`. Tracked as `humm
 
 - [x] **One invitation could create several accounts** — The invitation was consumed after the user and the passkey were stored, and `consumeInvitation` was a fetch followed by a save, so concurrent registrations on one invitation each kept a working account. This is the "Invitation consumption race condition" above, whose first fix only narrowed the window. Fixed: `consumeInvitation` is one conditional `UPDATE ... WHERE consumed_at IS NULL` inside the registration transaction, and a registration that loses is rolled back.
 
-- [x] **Any invitation could take over an account that had no passkey** — The "reclaim" path let a registration adopt an existing user with the same email and no passkeys, keeping its admin flag and data, whatever invitation was used and without verifying the email. Fixed: only an invitation addressed to that email can adopt such an account. A failed registration no longer leaves one behind, so retries don't need the path.
+- [x] **Any invitation could take over an account that had no passkey** — The "reclaim" path let a registration adopt an existing user with the same email and no passkeys, keeping its admin flag and data, whatever invitation was used and without verifying the email. Fixed: only an invitation addressed to that email can adopt such an account. A failed registration no longer leaves one behind, so retries don't need the path. An account left without a passkey by the old behaviour needs an addressed invitation, or deleting; none existed in the prospero, entwine or life-balance databases on 2026-12-09.
 
 ### Open
 

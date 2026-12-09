@@ -13,6 +13,11 @@ public enum PasskeyError: Error, Sendable {
 
 /// A passkey whose registration response has been verified but which has not
 /// been stored yet. The fields are in the form `PasskeyCredential` stores them.
+///
+/// It has no public initialiser, so the only way to get one is
+/// ``PasskeyService/verifyRegistration(challenge:credentialCreationData:)``.
+/// That is also why it lives here and not in HummingbirdAuthCore with the
+/// other data types.
 public struct VerifiedPasskeyRegistration: Sendable {
     /// The credential ID, base64url encoded.
     public let credentialID: String
