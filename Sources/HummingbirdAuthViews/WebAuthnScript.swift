@@ -90,7 +90,9 @@ public enum WebAuthnScript {
 
             var returnURL = '';
             var returnEl = document.getElementById('auth-return-url');
-            if (returnEl) returnURL = returnEl.value || '/';
+            // Empty when the page names no return URL, so the server's
+            // postLoginRedirect decides where to go.
+            if (returnEl) returnURL = returnEl.value;
 
             try {
                 var headers = await ceremonyHeaders(authPrefix);

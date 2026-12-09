@@ -516,8 +516,14 @@ func jsonResponse<T: Encodable & ResponseEncodable>(_ value: T) throws -> Respon
 
 /// Validate a return URL to prevent open redirect vulnerabilities.
 func validateReturnURL(_ returnURL: String?) -> String? {
+    // Browsers drop tab, CR and LF anywhere in a URL before parsing it, so
+    // "/\t/evil.example" passes the "//" check here and then sends the
+    // browser to evil.example. Refuse every control character and every
+    // kind of whitespace rather than only those three.
     guard let url = returnURL, !url.isEmpty, url.hasPrefix("/"), !url.hasPrefix("//"),
-          !url.contains("\\") else {
+          !url.contains("\\"),
+          !url.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || CharacterSet.whitespacesAndNewlines.contains($0) })
+    else {
         return nil
     }
     return url

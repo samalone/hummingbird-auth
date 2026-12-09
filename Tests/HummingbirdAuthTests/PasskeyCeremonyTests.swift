@@ -122,9 +122,10 @@ struct PasskeyTestApp: Sendable {
         return try challenge(from: response)
     }
 
-    func finishLogin(challenge: [UInt8], credentialJSON: String) async throws -> TestResponse {
-        try await postJSON(
-            "finish-login", ["challengeBase64": encodeBase64URL(Data(challenge)), "credentialJSON": credentialJSON])
+    func finishLogin(challenge: [UInt8], credentialJSON: String, returnURL: String? = nil) async throws -> TestResponse {
+        var fields = ["challengeBase64": encodeBase64URL(Data(challenge)), "credentialJSON": credentialJSON]
+        if let returnURL { fields["returnURL"] = returnURL }
+        return try await postJSON("finish-login", fields)
     }
 
     private func challenge(from response: TestResponse) throws -> [UInt8] {
@@ -184,6 +185,7 @@ func withPasskeyApp(
     algorithms: [PasskeyAlgorithm]? = nil,
     logs: LogCapture? = nil,
     onUserLoggedIn: (@Sendable (TestUser) async throws -> Void)? = nil,
+    postLoginRedirect: @Sendable @escaping (TestUser) -> String = { _ in "/" },
     _ testBody: @Sendable (PasskeyTestApp) async throws -> Void
 ) async throws {
     var mutableLogger = Logger(label: "hb-auth-passkey-tests")
@@ -207,7 +209,7 @@ func withPasskeyApp(
     let config = AuthConfiguration<TestUser>(
         passkey: passkey,
         invitations: invitations ? InvitationConfiguration() : nil,
-        callbacks: AuthCallbacks(onUserLoggedIn: onUserLoggedIn)
+        callbacks: AuthCallbacks(postLoginRedirect: postLoginRedirect, onUserLoggedIn: onUserLoggedIn)
     )
 
     let router = Router(context: TestContext.self)
