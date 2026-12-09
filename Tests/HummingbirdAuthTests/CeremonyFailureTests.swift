@@ -158,6 +158,30 @@ struct CeremonyFailureTests {
         }
     }
 
+    @Test("An error from the app's callback is not taken for a failed ceremony")
+    func callbackErrorIsNotACeremonyFailure() async throws {
+        try await withPasskeyApp(onUserLoggedIn: { _ in
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "the app's own data"))
+        }) { app in
+            let authenticator = SoftwareAuthenticator()
+            try await app.register(authenticator, email: "ada@example.com")
+            let challenge = try await app.loginChallenge()
+            let response = try await app.finishLogin(
+                challenge: challenge, credentialJSON: try authenticator.assertionCredentialJSON(challenge: challenge))
+            #expect(response.status == .internalServerError)
+        }
+    }
+
+    @Test("A registration with a blank email address is refused before a challenge is issued")
+    func blankEmail() async throws {
+        try await withPasskeyApp { app in
+            let invitation = try await app.createInvitation()
+            let response = try await app.beginRegistration(email: "   ", token: invitation.token)
+            #expect(response.status == .badRequest)
+            #expect(try await PasskeyChallenge.query(on: app.db).count() == 0)
+        }
+    }
+
     @Test("A response the app's callback chose is passed on as it is")
     func callbackResponsePassesThrough() async throws {
         try await withPasskeyApp(onUserLoggedIn: { _ in throw HTTPError(.forbidden, message: "Account suspended") }) { app in

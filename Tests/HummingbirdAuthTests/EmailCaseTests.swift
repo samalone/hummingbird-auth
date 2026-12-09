@@ -216,4 +216,19 @@ struct EmailCaseTests {
             #expect(try await TestUser.find(session.userID, on: app.db)?.email == "mixed@example.com")
         }
     }
+
+    @Test("An older account differing only in case does not stop a user keeping their own address")
+    func profileKeepsOwnAddressBesideLegacyDuplicate() async throws {
+        try await withSessionApp { app in
+            // Stored before the library normalized addresses, and found first.
+            try await TestUser(displayName: "Older", email: "Shared@Example.com").save(on: app.db)
+            let session = try await app.storeSession(expiresIn: 3600)
+            let user = try #require(try await TestUser.find(session.userID, on: app.db))
+            user.email = "shared@example.com"
+            try await user.save(on: app.db)
+
+            let response = try await updateProfile(app, session, email: "shared@example.com")
+            #expect(response.status == .ok)
+        }
+    }
 }

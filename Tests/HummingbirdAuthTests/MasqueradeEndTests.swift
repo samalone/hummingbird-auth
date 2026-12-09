@@ -124,6 +124,21 @@ struct MasqueradeEndTests {
         }
     }
 
+    @Test("When the real user no longer exists, the log says so")
+    func realUserGone() async throws {
+        let logs = LogCapture()
+        try await withSessionApp(logs: logs) { app in
+            let target = try await user(app, named: "Target")
+            let (session, _) = try await masquerade(app, as: target)
+            // A real user other than the session's owner, since deleted.
+            session.realUserID = UUID()
+            try await session.save(on: app.db)
+
+            _ = try await whoAmI(app, session)
+            #expect(logs.entries("Masquerade ended").first?.metadata["reason"] == "real user no longer exists")
+        }
+    }
+
     @Test("A session with a masquerade target but no real user is not allowed to act as the target")
     func noRealUser() async throws {
         let logs = LogCapture()

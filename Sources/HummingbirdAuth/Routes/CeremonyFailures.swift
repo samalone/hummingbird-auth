@@ -130,6 +130,29 @@ struct CeremonyFailure {
     }
 }
 
+/// An error from a step after the ceremony succeeded, carried through
+/// `refusingCeremonyFailures` without being mapped.
+struct OutsideCeremony: Error {
+    let underlying: any Error
+}
+
+/// Run a step that comes after the ceremony has succeeded (saving the
+/// session, the app's callbacks), inside `refusingCeremonyFailures`.
+///
+/// What such a step throws is not a refused ceremony, so it keeps the answer
+/// it would have had outside the mapping: an `HTTPError` the app chose is
+/// passed on, and anything else stays a 500, rather than being answered as,
+/// say, a duplicate registration or an unreadable request.
+func outsideCeremonyMapping<Result>(_ work: () async throws -> Result) async throws -> Result {
+    do {
+        return try await work()
+    } catch let error as HTTPError {
+        throw error
+    } catch {
+        throw OutsideCeremony(underlying: error)
+    }
+}
+
 /// Run a passkey route's work, answering a failed ceremony with a 4xx and
 /// logging why it failed.
 ///
@@ -149,6 +172,8 @@ func refusingCeremonyFailures<Result>(
     }
     do {
         return try await work()
+    } catch let error as OutsideCeremony {
+        throw error.underlying
     } catch let error as HTTPError {
         // The message is the one the browser is sent, so it holds nothing
         // the caller is not being told anyway.

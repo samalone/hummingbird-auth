@@ -60,8 +60,13 @@ public func installProfileRoutes<Context: CSRFProtectedContext, Page: ResponseGe
         }
         let email = normalizeEmail(input.email)
         // Addresses differing only in case are one address, which the
-        // users table's own unique index does not know.
-        if let owner = try await Context.User.findByEmail(email, on: db), owner.id != user.id {
+        // users table's own unique index does not know. Checked only when
+        // the address changes: `findByEmail` returns one match, so with
+        // older rows that differ only in case it could name another account
+        // even when the user is keeping their own address.
+        if normalizeEmail(user.email) != email,
+            let owner = try await Context.User.findByEmail(email, on: db), owner.id != user.id
+        {
             throw HTTPError(.conflict, message: "That email address belongs to another account")
         }
         user.displayName = input.display_name.trimmingCharacters(in: .whitespacesAndNewlines)

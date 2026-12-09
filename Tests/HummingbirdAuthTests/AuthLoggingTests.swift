@@ -1,4 +1,5 @@
 import FluentKit
+import FluentSQL
 import Foundation
 import HTTPTypes
 import HummingbirdTesting
@@ -44,6 +45,27 @@ struct AuthLoggingTests {
             #expect(entry.metadata["user"] == session.userID.uuidString)
             #expect(!logs.everything.contains(session.token))
             #expect(!logs.everything.contains(session.csrfToken))
+        }
+    }
+
+    @Test("A session whose user cannot be loaded is logged as a warning, and signs nobody in")
+    func userCannotBeLoaded() async throws {
+        let logs = LogCapture()
+        try await withSessionApp(logs: logs) { app in
+            let session = try await app.storeSession(expiresIn: 3600)
+            // The sessions table's foreign key would delete the session with
+            // its user; reach the state a database without one could be in.
+            let sql = try #require(app.db as? any SQLDatabase)
+            try await sql.raw("PRAGMA foreign_keys = OFF").run()
+            try await TestUser.find(session.userID, on: app.db)?.delete(on: app.db)
+            let seen = try await app.client.execute(uri: "/seen", method: .get, headers: app.cookieHeader(session.token))
+            #expect(try app.seen(seen) == .init(cookies: [], signedIn: false))
+
+            let entry = try #require(logs.entries("Session cookie ignored").first)
+            #expect(entry.level == .warning)
+            #expect(entry.metadata["reason"] == "session's user cannot be loaded")
+            #expect(entry.metadata["user"] == session.userID.uuidString)
+            #expect(!logs.everything.contains(session.token))
         }
     }
 

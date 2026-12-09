@@ -96,27 +96,32 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
                 throw CeremonyRefusal(reason: "the passkey's user cannot be loaded")
             }
 
-            // Create session.
+            // The ceremony has succeeded. What fails from here is not a
+            // refused sign-in, so it is kept out of the ceremony mapping.
             let sessionToken = generateSecureToken()
-            let session = AuthSession(
-                userID: verifiedPasskey.userID,
-                token: sessionToken,
-                expiresAt: Date().addingTimeInterval(config.session.sessionTTL),
-                // From the signature just verified, not from the stored row.
-                signInAlgorithm: signIn.algorithm
-            )
-            try await session.save(on: db)
-            context.logger.notice(
-                "Session created",
-                metadata: context.authLogMetadata(
-                    request,
-                    [
-                        "cause": "sign-in", "session": session.id.logValue, "user": verifiedPasskey.userID.logValue,
-                        "algorithm": "\(signIn.algorithm?.name ?? "-")",
-                    ]))
+            try await outsideCeremonyMapping {
+                // Create session.
+                let session = AuthSession(
+                    userID: verifiedPasskey.userID,
+                    token: sessionToken,
+                    expiresAt: Date().addingTimeInterval(config.session.sessionTTL),
+                    // From the signature just verified, not from the stored row.
+                    signInAlgorithm: signIn.algorithm
+                )
+                try await session.save(on: db)
+                context.logger.notice(
+                    "Session created",
+                    metadata: context.authLogMetadata(
+                        request,
+                        [
+                            "cause": "sign-in", "session": session.id.logValue,
+                            "user": verifiedPasskey.userID.logValue,
+                            "algorithm": "\(signIn.algorithm?.name ?? "-")",
+                        ]))
 
-            // Callback.
-            try await config.callbacks.onUserLoggedIn?(user)
+                // Callback.
+                try await config.callbacks.onUserLoggedIn?(user)
+            }
 
             // Only once nothing more can refuse the sign-in: a sign-in that
             // fails must leave the browser's old session alone.
@@ -152,6 +157,9 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
 
                 let invitation = try await invitationService.validateToken(body.invitationToken)
                 let email = normalizeEmail(body.email)
+                guard !email.isEmpty else {
+                    throw HTTPError(.badRequest, message: "An email address is required")
+                }
 
                 // Enforce invitation email constraint: if the invitation was
                 // created for a specific email, only that email may register.
@@ -220,22 +228,31 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
                     db: db
                 )
                 let userID = try user.requireID()
-                try await config.callbacks.onUserRegistered?(user, consumedInvitation)
 
-                // Create session. It records no sign-in algorithm:
-                // registering verifies no signature, so there is nothing
-                // verified to record. The next sign-in's session has one.
+                // The account exists now. What fails from here is not a
+                // refused registration (the user can sign in with the passkey
+                // just stored), so it is kept out of the ceremony mapping: a
+                // constraint failure in the app's callback, for one, must not
+                // be answered as "already registered".
                 let sessionToken = generateSecureToken()
-                let session = AuthSession(
-                    userID: userID,
-                    token: sessionToken,
-                    expiresAt: Date().addingTimeInterval(config.session.sessionTTL)
-                )
-                try await session.save(on: db)
-                context.logger.notice(
-                    "Session created",
-                    metadata: context.authLogMetadata(
-                        request, ["cause": "registration", "session": session.id.logValue, "user": userID.logValue]))
+                try await outsideCeremonyMapping {
+                    try await config.callbacks.onUserRegistered?(user, consumedInvitation)
+
+                    // Create session. It records no sign-in algorithm:
+                    // registering verifies no signature, so there is nothing
+                    // verified to record. The next sign-in's session has one.
+                    let session = AuthSession(
+                        userID: userID,
+                        token: sessionToken,
+                        expiresAt: Date().addingTimeInterval(config.session.sessionTTL)
+                    )
+                    try await session.save(on: db)
+                    context.logger.notice(
+                        "Session created",
+                        metadata: context.authLogMetadata(
+                            request,
+                            ["cause": "registration", "session": session.id.logValue, "user": userID.logValue]))
+                }
                 await deleteReplacedSession(request, context: context, on: db)
 
                 // Freshly-registered user is now logged in — send them

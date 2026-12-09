@@ -83,6 +83,9 @@ where Context.User: FluentAuthUser {
         }
 
         var context = context
+        // Who this request is signed in as. Decided here alone, not from
+        // whatever an earlier middleware may have put on the context.
+        var signedInUser: Context.User?
 
         // A masquerade holds only while its target still exists and the
         // admin who started it is still an admin. Otherwise it ends here and
@@ -94,7 +97,7 @@ where Context.User: FluentAuthUser {
             if let realID { realUser = try await Context.User.find(realID, on: db) }
 
             if let target, let realID, realUser?.isAdmin == true {
-                context.user = target
+                signedInUser = target
                 context.masqueradingAs = target.displayName
                 context.realUserID = realID
             } else {
@@ -103,6 +106,8 @@ where Context.User: FluentAuthUser {
                         "target user no longer exists"
                     } else if realID == nil {
                         "session has no real user"
+                    } else if realUser == nil {
+                        "real user no longer exists"
                     } else {
                         "real user is no longer an admin"
                     }
@@ -123,14 +128,15 @@ where Context.User: FluentAuthUser {
         // A session whose user can no longer be loaded signs nobody in and
         // offers no CSRF token, so its cookie is as dead as one with no
         // session at all.
-        if context.user == nil {
+        if signedInUser == nil {
             guard let owner = try await Context.User.find(session.userID, on: db) else {
                 return try await continueSignedOut(
                     "session's user cannot be loaded", level: .warning,
                     ["session": session.id.logValue, "user": session.userID.logValue])
             }
-            context.user = owner
+            signedInUser = owner
         }
+        context.user = signedInUser
         context.csrfToken = session.csrfToken
         context.signInAlgorithm = session.signInAlgorithm
 
