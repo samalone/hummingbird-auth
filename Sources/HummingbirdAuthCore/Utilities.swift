@@ -17,6 +17,16 @@ public func generateSecureToken() -> String {
     }
 }
 
+/// The form in which the library stores and compares email addresses:
+/// surrounding whitespace removed, and lowercased.
+///
+/// The local part of an address is case-sensitive in principle, but no
+/// provider treats it so, and people do not type it consistently. Dots and
+/// plus-tags are left alone, because providers disagree about them.
+public func normalizeEmail(_ email: String) -> String {
+    email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+}
+
 /// Normalize any base64 string to base64url (no padding).
 ///
 /// WebAuthn uses base64url throughout, but some libraries return standard

@@ -9,12 +9,36 @@ public struct ProfileViewModel: Sendable {
     public var email: String
     public var savedMessage: String?
     public var csrfToken: String?
+    /// The user's passkeys, oldest first.
+    public var passkeys: [ProfilePasskeyViewModel]
 
-    public init(displayName: String, email: String, savedMessage: String? = nil, csrfToken: String? = nil) {
+    public init(
+        displayName: String, email: String, savedMessage: String? = nil, csrfToken: String? = nil,
+        passkeys: [ProfilePasskeyViewModel] = []
+    ) {
         self.displayName = displayName
         self.email = email
         self.savedMessage = savedMessage
         self.csrfToken = csrfToken
+        self.passkeys = passkeys
+    }
+}
+
+/// One of the user's passkeys, for the profile page.
+public struct ProfilePasskeyViewModel: Sendable, Identifiable {
+    public var id: UUID
+    public var name: String
+    public var createdAt: Date?
+    /// The signature algorithm the passkey uses, or nil when it is not
+    /// known yet: a passkey registered before the library recorded it has
+    /// none until it next signs in.
+    public var algorithm: PasskeyAlgorithm?
+
+    public init(id: UUID, name: String, createdAt: Date?, algorithm: PasskeyAlgorithm?) {
+        self.id = id
+        self.name = name
+        self.createdAt = createdAt
+        self.algorithm = algorithm
     }
 }
 

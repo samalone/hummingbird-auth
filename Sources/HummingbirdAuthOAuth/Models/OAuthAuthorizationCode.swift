@@ -34,6 +34,12 @@ public final class OAuthAuthorizationCode: Model, @unchecked Sendable {
     @OptionalField(key: "consumed_at")
     public var consumedAt: Date?
 
+    /// Which token exchange consumed the code. Each exchange claims the code
+    /// under an ID of its own, so that of several exchanges presenting one
+    /// code at the same moment, exactly one finds its own ID here.
+    @OptionalField(key: "exchange_id")
+    public var exchangeID: UUID?
+
     @Timestamp(key: "created_at", on: .create)
     public var createdAt: Date?
 

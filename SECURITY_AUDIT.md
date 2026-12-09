@@ -77,7 +77,7 @@ Found while moving to swift-webauthn `1.0.0-beta.4-edgewood.4`. Tracked as `humm
 
 - [ ] **Two simultaneous first registrations can both become admin** — The empty-table check and the insert are separate statements, and under READ COMMITTED neither transaction sees the other's uncommitted user. It needs two different invitations used within the same moment on an install with no users. Closing it needs a table lock or an advisory lock, which Fluent does not expose portably. Tracked as `hummingbird-auth-6m2`.
 
-- [ ] **OAuth authorization codes are consumed by fetch-then-save** — `OAuthService.swift` `exchangeCodeForToken`. Same pattern as the invitation race: two concurrent exchanges of one code can both read it as unconsumed. The "Auth code replay via TOCTOU race" item above is marked fixed but is not atomic. Tracked as `hummingbird-auth-7w1`.
+- [x] **OAuth authorization codes are consumed by fetch-then-save** — `OAuthService.swift` `exchangeCodeForToken`. Same pattern as the invitation race: two concurrent exchanges of one code can both read it as unconsumed. The "Auth code replay via TOCTOU race" item above was marked fixed but was not atomic; a test with 16 concurrent exchanges of one code got more than one token from it. Fixed 2026-12-09 (`hummingbird-auth-7w1`): `claimAuthorizationCode` marks the code with one conditional `UPDATE` that also writes a per-exchange ID (new column `exchange_id`), and only the exchange that reads its own ID back gets the code. Not done: revoking tokens already issued for a code that is presented again (RFC 6749 §4.1.2), and refresh-token rotation, which still reads and then saves.
 
 ## Passkey Algorithms — 2026-12-09
 

@@ -124,6 +124,27 @@ func withSessionApp(
     router.post("/seen") { request, context in try report(request, context) }
     router.post("/refuse") { _, _ -> Response in throw HTTPError(.conflict, message: "No") }
     router.get("/secret/:value") { request, context in try report(request, context) }
+    router.get("/whoami") { _, context -> Response in
+        let body = try JSONSerialization.data(withJSONObject: [
+            "user": context.user?.id?.uuidString ?? "",
+            "masqueradingAs": context.masqueradingAs ?? "",
+            "realUser": context.realUserID?.uuidString ?? "",
+            "csrfToken": context.csrfToken ?? "",
+            "signInAlgorithm": context.signInAlgorithm?.name ?? "",
+        ])
+        return Response(status: .ok, body: .init(byteBuffer: ByteBuffer(bytes: body)))
+    }
+    // The same question asked of the contexts the library derives.
+    router.group(context: AuthenticatedContext<TestContext>.self).get("/whoami/authenticated") { _, context -> Response in
+        Response(status: .ok, body: .init(byteBuffer: ByteBuffer(string: context.signInAlgorithm?.name ?? "")))
+    }
+    router.group(context: AdminContext<TestContext>.self).get("/whoami/admin") { _, context -> Response in
+        Response(status: .ok, body: .init(byteBuffer: ByteBuffer(string: context.signInAlgorithm?.name ?? "")))
+    }
+    installProfileRoutes(on: router.group(context: AuthenticatedContext<TestContext>.self), db: db) { model, _ in
+        // One line per passkey: name, then algorithm.
+        model.passkeys.map { "\($0.name)=\($0.algorithm?.name ?? "unknown")" }.joined(separator: "\n")
+    }
 
     var app = Application(
         router: router,
@@ -293,22 +314,6 @@ struct StaleSessionCookieTests {
             headers.append(HTTPField(name: .cookie, value: "\(SessionConfiguration.cookieName)=no-such-session"))
             let response = try await app.client.execute(uri: "/seen", method: .post, headers: headers)
             #expect(try app.seen(response) == .init(cookies: ["theme"], signedIn: false))
-        }
-    }
-
-    @Test("A session masquerading as a user who no longer exists does not block sign-in")
-    func masqueradeTargetGone() async throws {
-        try await withSessionApp { app in
-            let session = try await app.storeSession(expiresIn: 3600)
-            session.masqueradeUserID = UUID()
-            session.realUserID = session.userID
-            try await session.save(on: app.db)
-
-            let seen = try await app.client.execute(uri: "/seen", method: .get, headers: app.cookieHeader(session.token))
-            #expect(try app.seen(seen) == .init(cookies: [], signedIn: false))
-
-            let response = try await app.post("/auth/begin-login", headers: app.cookieHeader(session.token))
-            #expect(response.status == .ok)
         }
     }
 

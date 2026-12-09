@@ -28,11 +28,24 @@ public func installProfileRoutes<Context: CSRFProtectedContext, Page: ResponseGe
     render: @escaping @Sendable (ProfileViewModel, AuthenticatedContext<Context>) -> Page
 ) where Context.User: FluentAuthUser {
 
+    // The user's passkeys, oldest first, for the profile page.
+    @Sendable func passkeys(of userID: UUID) async throws -> [ProfilePasskeyViewModel] {
+        try await PasskeyCredential.query(on: db)
+            .filter(\.$userID == userID)
+            .sort(\.$createdAt, .ascending)
+            .all()
+            .map {
+                ProfilePasskeyViewModel(
+                    id: try $0.requireID(), name: $0.name, createdAt: $0.createdAt, algorithm: $0.algorithm)
+            }
+    }
+
     router.get("/profile") { request, context -> Response in
         let vm = ProfileViewModel(
             displayName: context.user.displayName,
             email: context.user.email,
-            csrfToken: context.csrfToken
+            csrfToken: context.csrfToken,
+            passkeys: try await passkeys(of: context.user.id!)
         )
         return try render(vm, context).response(from: request, context: context)
     }
@@ -45,15 +58,27 @@ public func installProfileRoutes<Context: CSRFProtectedContext, Page: ResponseGe
         guard var user = try await Context.User.find(context.user.id!, on: db) else {
             throw HTTPError(.notFound)
         }
+        let email = normalizeEmail(input.email)
+        // Addresses differing only in case are one address, which the
+        // users table's own unique index does not know. Checked only when
+        // the address changes: `findByEmail` returns one match, so with
+        // older rows that differ only in case it could name another account
+        // even when the user is keeping their own address.
+        if normalizeEmail(user.email) != email,
+            let owner = try await Context.User.findByEmail(email, on: db), owner.id != user.id
+        {
+            throw HTTPError(.conflict, message: "That email address belongs to another account")
+        }
         user.displayName = input.display_name.trimmingCharacters(in: .whitespacesAndNewlines)
-        user.email = input.email.trimmingCharacters(in: .whitespacesAndNewlines)
+        user.email = email
         try await user.save(on: db)
 
         let vm = ProfileViewModel(
             displayName: user.displayName,
             email: user.email,
             savedMessage: "Profile updated.",
-            csrfToken: context.csrfToken
+            csrfToken: context.csrfToken,
+            passkeys: try await passkeys(of: context.user.id!)
         )
         return try render(vm, context).response(from: request, context: context)
     }

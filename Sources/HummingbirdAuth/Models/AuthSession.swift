@@ -30,16 +30,33 @@ public final class AuthSession: Model, @unchecked Sendable {
     @Field(key: "csrf_token")
     public var csrfToken: String
 
+    /// The COSE identifier of the algorithm that verified the sign-in this
+    /// session came from. See ``signInAlgorithm``.
+    @OptionalField(key: "algorithm")
+    public var coseAlgorithm: Int?
+
     @Timestamp(key: "created_at", on: .create)
     public var createdAt: Date?
 
     public init() {}
 
-    public init(userID: UUID, token: String, expiresAt: Date) {
+    /// - Parameter signInAlgorithm: The algorithm the sign-in's signature
+    ///   was verified with. Pass it only from a verified signature.
+    public init(userID: UUID, token: String, expiresAt: Date, signInAlgorithm: PasskeyAlgorithm? = nil) {
         self.userID = userID
         self.token = token
         self.expiresAt = expiresAt
         self.csrfToken = generateSecureToken()
+        self.coseAlgorithm = signInAlgorithm?.rawValue
+    }
+
+    /// The algorithm of the passkey signature that established this session.
+    ///
+    /// Nil for a session created by registering (registration verifies no
+    /// signature) and for sessions created before the library recorded it.
+    /// `SessionMiddleware` copies it to `context.signInAlgorithm`.
+    public var signInAlgorithm: PasskeyAlgorithm? {
+        coseAlgorithm.flatMap(PasskeyAlgorithm.init(rawValue:))
     }
 
     public var isExpired: Bool {
