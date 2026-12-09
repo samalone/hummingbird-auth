@@ -58,8 +58,14 @@ public func installProfileRoutes<Context: CSRFProtectedContext, Page: ResponseGe
         guard var user = try await Context.User.find(context.user.id!, on: db) else {
             throw HTTPError(.notFound)
         }
+        let email = normalizeEmail(input.email)
+        // Addresses differing only in case are one address, which the
+        // users table's own unique index does not know.
+        if let owner = try await Context.User.findByEmail(email, on: db), owner.id != user.id {
+            throw HTTPError(.conflict, message: "That email address belongs to another account")
+        }
         user.displayName = input.display_name.trimmingCharacters(in: .whitespacesAndNewlines)
-        user.email = input.email.trimmingCharacters(in: .whitespacesAndNewlines)
+        user.email = email
         try await user.save(on: db)
 
         let vm = ProfileViewModel(

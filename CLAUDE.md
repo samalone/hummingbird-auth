@@ -64,6 +64,9 @@ The four ceremony handlers run inside `refusingCeremonyFailures` (`CeremonyFailu
 ### Discoverable Credentials Only
 Sign-in is usernameless: `beginAuthentication` sends no `allowCredentials`, so the browser can only use a passkey the authenticator has stored. `beginRegistration` therefore asks for `residentKey: .required`. Without it a hardware security key registers a credential it does not store, which can never sign in (`hummingbird-auth-7mk`). Do not relax it to `preferred` unless sign-in learns to send `allowCredentials`, which needs a username first.
 
+### Email Addresses Ignore Case
+An address is stored through `normalizeEmail()` (Core `Utilities.swift`: trim, lowercase) wherever the library writes one: begin-registration, `completeRegistration` (again, for challenges begun before this rule), the profile form and `InvitationService.createInvitation`. `FluentAuthUser.findByEmail` compares against `lower()` of the stored column through FluentSQL, because apps' existing rows may hold mixed case and the library does not rewrite the app's users table. Every comparison of two addresses goes through `normalizeEmail()` on both sides. Never match emails with `LIKE`/`ILIKE`: `_` is common in addresses and is a wildcard (`hummingbird-auth-c6k`).
+
 ### Base64URL Normalization
 WebAuthn libraries inconsistently use standard base64 and base64url. All credential IDs and challenges are normalized to base64url via `normalizeToBase64URL()` in `Utilities.swift` before storage. See the `feedback_base64_normalization` memory for context.
 

@@ -28,6 +28,7 @@ public struct InvitationService: Sendable {
         expiresIn: TimeInterval? = nil
     ) async throws -> Invitation {
         let token = generateSecureToken()
+        let email = email.map(normalizeEmail).flatMap { $0.isEmpty ? nil : $0 }
         let invitation = Invitation(
             token: token,
             email: email,

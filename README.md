@@ -45,6 +45,10 @@ final class AppUser: Model, FluentAuthUser, @unchecked Sendable {
 
 The library does not own the User table. Your app creates it and conforms the model to `FluentAuthUser`.
 
+#### Email addresses
+
+The library treats an email address as one address whatever its case. It stores addresses through `normalizeEmail(_:)` (whitespace trimmed, lowercased) at registration, in the profile form and when it creates an invitation, and `findByEmail` lowercases the stored column in its query, so rows your app stored in mixed case still match and are left as they are. Registration and the profile form refuse an address that differs only in case from another account's. Dots and plus-tags are not touched. If your app writes `email` itself, pass the value through `normalizeEmail(_:)` too. Your users table's unique index on `email` is case-sensitive, so it does not catch case-only duplicates on its own; check your existing rows for any before relying on the library to.
+
 ### 2. Define your request context
 
 ```swift

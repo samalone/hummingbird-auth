@@ -151,11 +151,12 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
                 let body = try await decodeCeremonyBody(BeginRegistrationRequest.self, from: request)
 
                 let invitation = try await invitationService.validateToken(body.invitationToken)
+                let email = normalizeEmail(body.email)
 
                 // Enforce invitation email constraint: if the invitation was
                 // created for a specific email, only that email may register.
                 if let invEmail = invitation.email {
-                    guard invEmail.lowercased() == body.email.lowercased() else {
+                    guard normalizeEmail(invEmail) == email else {
                         throw HTTPError(.forbidden, message: "This invitation is for a different email address")
                     }
                 }
@@ -163,7 +164,7 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
                 let tempUserID = UUID()
                 let options = try await passkeyService.beginRegistration(
                     userID: tempUserID,
-                    username: body.email,
+                    username: email,
                     displayName: body.displayName,
                     invitationToken: body.invitationToken
                 )
@@ -304,7 +305,10 @@ func completeRegistration<User: FluentAuthUser>(
     invitationService: InvitationService,
     db: any Database
 ) async throws -> (user: User, invitation: ConsumedInvitation) {
-    try await db.transaction { transaction in
+    // Normalized again here because a challenge begun before the library
+    // normalized addresses may still be in flight.
+    let email = normalizeEmail(email)
+    return try await db.transaction { transaction in
         let user: User
         var adoptedExistingAccount = false
         if var existing = try await User.findByEmail(email, on: transaction) {
@@ -316,7 +320,7 @@ func completeRegistration<User: FluentAuthUser>(
             // an invitation that was addressed to its email. Otherwise
             // anyone holding an open invitation could take over such an
             // account, with its data and admin flag, by typing its email.
-            let invitedByEmail = invitation.email.map { $0.lowercased() == email.lowercased() } ?? false
+            let invitedByEmail = invitation.email.map { normalizeEmail($0) == email } ?? false
             guard credentialCount == 0, invitedByEmail else {
                 throw HTTPError(.conflict, message: "A user with this email already exists")
             }

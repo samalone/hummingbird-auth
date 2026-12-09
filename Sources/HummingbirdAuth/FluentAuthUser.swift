@@ -1,4 +1,5 @@
 import FluentKit
+import FluentSQL
 import Foundation
 import HummingbirdAuthCore
 
@@ -26,10 +27,24 @@ extension FluentAuthUser {
     /// Most apps follow the example convention.
     public static var isAdminFieldKey: FieldKey { "is_admin" }
 
-    /// Find a user by email address using a raw field key filter.
+    /// Find a user by email address, ignoring case and surrounding
+    /// whitespace.
+    ///
+    /// The library stores addresses through ``normalizeEmail(_:)``, but an
+    /// app's existing rows may hold mixed case, so on an SQL database the
+    /// stored value is lowercased in the query too. SQLite's `lower()` folds
+    /// ASCII letters only; Postgres folds all of them. On a database without
+    /// SQL the match is exact against the normalized address.
     public static func findByEmail(_ email: String, on db: Database) async throws -> Self? {
-        try await Self.query(on: db)
-            .filter(.path([emailFieldKey], schema: Self.schema), .equal, .bind(email))
+        let normalized = normalizeEmail(email)
+        let field: DatabaseQuery.Field
+        if db is any SQLDatabase {
+            field = .sql(SQLFunction("lower", args: SQLColumn(emailFieldKey.description, table: Self.schemaOrAlias)))
+        } else {
+            field = .path([emailFieldKey], schema: Self.schemaOrAlias)
+        }
+        return try await Self.query(on: db)
+            .filter(field, .equal, .bind(normalized))
             .first()
     }
 

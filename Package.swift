@@ -16,6 +16,9 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.0.0"),
         .package(url: "https://github.com/hummingbird-project/hummingbird-fluent.git", from: "2.0.0"),
+        // FluentSQL, for the one query Fluent cannot express portably: matching
+        // an email address whatever its case (`FluentAuthUser.findByEmail`).
+        .package(url: "https://github.com/vapor/fluent-kit.git", from: "1.48.0"),
         // The edgewoodsailing fork of brokenhandsio/swift-webauthn, pinned to an exact
         // fork tag. Fixes go upstream as PRs; the fork carries them if upstream is slow.
         // The fork is based on upstream 1.0.0-beta.4, which needs swift-tools 6.3 to build.
@@ -52,6 +55,7 @@ let package = Package(
                 "HummingbirdAuthCore",
                 .product(name: "Hummingbird", package: "hummingbird"),
                 .product(name: "HummingbirdFluent", package: "hummingbird-fluent"),
+                .product(name: "FluentSQL", package: "fluent-kit"),
                 .product(name: "WebAuthn", package: "swift-webauthn"),
             ]
         ),
