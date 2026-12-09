@@ -12,6 +12,7 @@ public func addAuthMigrations(to fluent: Fluent, userTable: String = "users") as
     await fluent.migrations.add(CreatePasskeyCredentials(userTable: userTable))
     await fluent.migrations.add(CreateAuthSessions(userTable: userTable))
     await fluent.migrations.add(CreateInvitations(userTable: userTable))
+    await fluent.migrations.add(NormalizePasskeyAAGUIDs())
 }
 
 public struct CreatePasskeyChallenges: AsyncMigration {
@@ -119,4 +120,39 @@ public struct CreateInvitations: AsyncMigration {
     public func revert(on database: Database) async throws {
         try await database.schema(Invitation.schema).delete()
     }
+}
+
+/// Rewrites each stored AAGUID as a lowercase UUID string.
+///
+/// Releases before 2026-12-09 stored Swift's description of the swift-webauthn
+/// type instead, `AuthenticatorAttestationGloballyUniqueID(id: …)`. A value
+/// that holds no UUID is left as it is. Reverting does nothing: the old form
+/// carried no more information.
+public struct NormalizePasskeyAAGUIDs: AsyncMigration {
+    public init() {}
+
+    public func prepare(on database: Database) async throws {
+        // Only these columns are read, so the migration keeps working when
+        // later migrations add columns to the model.
+        let credentials = try await PasskeyCredential.query(on: database)
+            .field(\.$id)
+            .field(\.$aaguid)
+            .field(\.$updatedAt)
+            .filter(\.$aaguid != nil)
+            .all()
+        for credential in credentials {
+            guard let id = credential.id, let stored = credential.aaguid,
+                let normalized = PasskeyCredential.normalizedAAGUID(stored), normalized != stored
+            else { continue }
+            try await PasskeyCredential.query(on: database)
+                .filter(\.$id == id)
+                .set(\.$aaguid, to: normalized)
+                // Fluent stamps `updated_at` on every update unless it is set.
+                // It records when the passkey last signed in, so keep it.
+                .set(\.$updatedAt, to: credential.updatedAt)
+                .update()
+        }
+    }
+
+    public func revert(on database: Database) async throws {}
 }

@@ -25,6 +25,9 @@ public final class PasskeyCredential: Model, @unchecked Sendable {
     @OptionalField(key: "transports")
     public var transports: String?
 
+    /// The authenticator model's AAGUID as a lowercase UUID string, for
+    /// example `fbfc3007-154e-4ecc-8c0b-6e020557d7bd`. An authenticator that
+    /// does not identify its model sends all zeros.
     @OptionalField(key: "aaguid")
     public var aaguid: String?
 
@@ -54,5 +57,28 @@ public final class PasskeyCredential: Model, @unchecked Sendable {
         self.signCount = signCount
         self.transports = transports
         self.aaguid = aaguid
+    }
+}
+
+extension PasskeyCredential {
+    /// The spelling the `aaguid` column holds: lowercase, as the FIDO
+    /// metadata service and the published AAGUID lists write it.
+    static func aaguidString(_ uuid: UUID) -> String {
+        uuid.uuidString.lowercased()
+    }
+
+    /// The `aaguid` column's spelling of a stored value, or nil when the value
+    /// holds no UUID.
+    ///
+    /// Releases before 2026-12-09 stored Swift's description of the
+    /// swift-webauthn type, `AuthenticatorAttestationGloballyUniqueID(id: …)`,
+    /// so this accepts that form as well as a bare UUID in either case.
+    static func normalizedAAGUID(_ stored: String) -> String? {
+        var text = Substring(stored)
+        let prefix = "AuthenticatorAttestationGloballyUniqueID(id: "
+        if text.hasPrefix(prefix), text.hasSuffix(")") {
+            text = text.dropFirst(prefix.count).dropLast()
+        }
+        return UUID(uuidString: String(text)).map(aaguidString)
     }
 }

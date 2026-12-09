@@ -82,6 +82,12 @@ await fluent.migrations.add(CreateUsers())
 await addAuthMigrations(to: fluent, userTable: AppUser.schema)
 ```
 
+`addAuthMigrations` also adds one data migration, `NormalizePasskeyAAGUIDs`.
+Earlier releases stored each passkey's AAGUID (the identifier of the
+authenticator model) wrapped in a Swift type description; the migration
+rewrites those rows as a lowercase UUID string, which is what new passkeys
+store. It changes no other column.
+
 ### 4. Configure and install
 
 ```swift
