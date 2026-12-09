@@ -64,6 +64,9 @@ The four ceremony handlers run inside `refusingCeremonyFailures` (`CeremonyFailu
 ### Discoverable Credentials Only
 Sign-in is usernameless: `beginAuthentication` sends no `allowCredentials`, so the browser can only use a passkey the authenticator has stored. `beginRegistration` therefore asks for `residentKey: .required`. Without it a hardware security key registers a credential it does not store, which can never sign in (`hummingbird-auth-7mk`). Do not relax it to `preferred` unless sign-in learns to send `allowCredentials`, which needs a username first.
 
+### Return URLs
+After sign-in the browser goes to the page's return URL if `validateReturnURL` accepts it, otherwise to `postLoginRedirect(user)`. `LoginView` and `WebAuthnScript` therefore send an empty return URL when the page has none; never default it to "/", which silently bypasses `postLoginRedirect` (`hummingbird-auth-572`). `validateReturnURL` accepts only a local path: it must start with one "/", and contain no backslash, control character or whitespace, because browsers drop tab, CR and LF before parsing, which turns "/\t/evil.example" into "//evil.example" (`hummingbird-auth-2qv`).
+
 ### Email Addresses Ignore Case
 An address is stored through `normalizeEmail()` (Core `Utilities.swift`: trim, lowercase) wherever the library writes one: begin-registration, `completeRegistration` (again, for challenges begun before this rule), the profile form and `InvitationService.createInvitation`. `FluentAuthUser.findByEmail` compares against `lower()` of the stored column through FluentSQL, because apps' existing rows may hold mixed case and the library does not rewrite the app's users table. Every comparison of two addresses goes through `normalizeEmail()` on both sides. Never match emails with `LIKE`/`ILIKE`: `_` is common in addresses and is a wildcard (`hummingbird-auth-c6k`).
 
