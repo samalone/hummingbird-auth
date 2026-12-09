@@ -47,25 +47,6 @@ struct AuthLoggingTests {
         }
     }
 
-    @Test("A session whose user cannot be loaded is logged as a warning")
-    func userCannotBeLoaded() async throws {
-        let logs = LogCapture()
-        try await withSessionApp(logs: logs) { app in
-            let session = try await app.storeSession(expiresIn: 3600)
-            let missing = UUID()
-            session.masqueradeUserID = missing
-            session.realUserID = session.userID
-            try await session.save(on: app.db)
-            _ = try await app.client.execute(uri: "/seen", method: .get, headers: app.cookieHeader(session.token))
-
-            let entry = try #require(logs.entries("Session cookie ignored").first)
-            #expect(entry.level == .warning)
-            #expect(entry.metadata["reason"] == "session's user cannot be loaded")
-            #expect(entry.metadata["user"] == missing.uuidString)
-            #expect(!logs.everything.contains(session.token))
-        }
-    }
-
     @Test("Extra session cookies beside a live one are logged, and a lone live cookie is not")
     func extraCookies() async throws {
         let logs = LogCapture()

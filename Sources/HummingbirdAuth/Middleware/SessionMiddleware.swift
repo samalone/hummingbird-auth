@@ -9,7 +9,10 @@ import Logging
 ///
 /// During masquerade, `context.user` is set to the *target* user,
 /// `context.masqueradingAs` is the target's display name, and
-/// `context.realUserID` is the admin's ID.
+/// `context.realUserID` is the admin's ID. A masquerade ends by itself when
+/// its target no longer exists or the admin who started it is no longer an
+/// admin: the session's masquerade fields are cleared and the request carries
+/// on as the session's owner.
 ///
 /// ### Dead session cookies
 ///
@@ -79,29 +82,30 @@ where Context.User: FluentAuthUser {
             return try await continueSignedOut("no matching session")
         }
 
-        // A session whose user can no longer be loaded signs nobody in and
-        // offers no CSRF token, so its cookie is as dead as one with no
-        // session at all.
-        let effectiveUserID = session.masqueradeUserID ?? session.userID
-        guard let user = try await Context.User.find(effectiveUserID, on: db) else {
-            return try await continueSignedOut(
-                "session's user cannot be loaded", level: .warning,
-                ["session": session.id.logValue, "user": effectiveUserID.logValue])
-        }
-
         var context = context
 
-        // Populate masquerade state, but only if the real user is still an
-        // admin. If they were demoted mid-masquerade, end it silently.
-        if session.masqueradeUserID != nil, let realID = session.realUserID {
-            if let realUser = try await Context.User.find(realID, on: db),
-                realUser.isAdmin
-            {
-                context.user = user
-                context.masqueradingAs = user.displayName
+        // A masquerade holds only while its target still exists and the
+        // admin who started it is still an admin. Otherwise it ends here and
+        // the session goes back to being its owner's.
+        if let targetID = session.masqueradeUserID {
+            let realID = session.realUserID
+            let target = try await Context.User.find(targetID, on: db)
+            var realUser: Context.User?
+            if let realID { realUser = try await Context.User.find(realID, on: db) }
+
+            if let target, let realID, realUser?.isAdmin == true {
+                context.user = target
+                context.masqueradingAs = target.displayName
                 context.realUserID = realID
             } else {
-                // Real user is no longer admin — end masquerade.
+                let reason: Logger.MetadataValue =
+                    if target == nil {
+                        "target user no longer exists"
+                    } else if realID == nil {
+                        "session has no real user"
+                    } else {
+                        "real user is no longer an admin"
+                    }
                 session.masqueradeUserID = nil
                 session.realUserID = nil
                 try await session.save(on: db)
@@ -110,20 +114,22 @@ where Context.User: FluentAuthUser {
                     metadata: context.authLogMetadata(
                         request,
                         [
-                            "reason": "real user is no longer an admin",
-                            "session": session.id.logValue, "user": realID.logValue,
-                            "target": effectiveUserID.logValue,
+                            "reason": reason, "session": session.id.logValue,
+                            "user": (realID ?? session.userID).logValue, "target": targetID.logValue,
                         ]))
-                // Load the original (real) user as the session owner.
-                guard let originalUser = try await Context.User.find(session.userID, on: db) else {
-                    return try await continueSignedOut(
-                        "session's user cannot be loaded", level: .warning,
-                        ["session": session.id.logValue, "user": session.userID.logValue])
-                }
-                context.user = originalUser
             }
-        } else {
-            context.user = user
+        }
+
+        // A session whose user can no longer be loaded signs nobody in and
+        // offers no CSRF token, so its cookie is as dead as one with no
+        // session at all.
+        if context.user == nil {
+            guard let owner = try await Context.User.find(session.userID, on: db) else {
+                return try await continueSignedOut(
+                    "session's user cannot be loaded", level: .warning,
+                    ["session": session.id.logValue, "user": session.userID.logValue])
+            }
+            context.user = owner
         }
         context.csrfToken = session.csrfToken
 

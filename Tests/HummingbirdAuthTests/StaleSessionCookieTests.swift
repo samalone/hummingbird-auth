@@ -124,6 +124,15 @@ func withSessionApp(
     router.post("/seen") { request, context in try report(request, context) }
     router.post("/refuse") { _, _ -> Response in throw HTTPError(.conflict, message: "No") }
     router.get("/secret/:value") { request, context in try report(request, context) }
+    router.get("/whoami") { _, context -> Response in
+        let body = try JSONSerialization.data(withJSONObject: [
+            "user": context.user?.id?.uuidString ?? "",
+            "masqueradingAs": context.masqueradingAs ?? "",
+            "realUser": context.realUserID?.uuidString ?? "",
+            "csrfToken": context.csrfToken ?? "",
+        ])
+        return Response(status: .ok, body: .init(byteBuffer: ByteBuffer(bytes: body)))
+    }
 
     var app = Application(
         router: router,
@@ -293,22 +302,6 @@ struct StaleSessionCookieTests {
             headers.append(HTTPField(name: .cookie, value: "\(SessionConfiguration.cookieName)=no-such-session"))
             let response = try await app.client.execute(uri: "/seen", method: .post, headers: headers)
             #expect(try app.seen(response) == .init(cookies: ["theme"], signedIn: false))
-        }
-    }
-
-    @Test("A session masquerading as a user who no longer exists does not block sign-in")
-    func masqueradeTargetGone() async throws {
-        try await withSessionApp { app in
-            let session = try await app.storeSession(expiresIn: 3600)
-            session.masqueradeUserID = UUID()
-            session.realUserID = session.userID
-            try await session.save(on: app.db)
-
-            let seen = try await app.client.execute(uri: "/seen", method: .get, headers: app.cookieHeader(session.token))
-            #expect(try app.seen(seen) == .init(cookies: [], signedIn: false))
-
-            let response = try await app.post("/auth/begin-login", headers: app.cookieHeader(session.token))
-            #expect(response.status == .ok)
         }
     }
 
