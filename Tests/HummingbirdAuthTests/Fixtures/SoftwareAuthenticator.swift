@@ -7,36 +7,88 @@ import Foundation
 /// send to the passkey routes, so the tests can drive real registration and
 /// sign-in ceremonies without a browser or a hardware key.
 ///
-/// It holds one ES256 (P-256) credential and uses the `none` attestation
-/// format, which is what platform passkeys send. Every value a relying party
-/// is supposed to check can be overridden per call, so a test can send a
-/// response that is wrong in exactly one way.
+/// It holds one credential, ES256 (P-256) unless made with one of the other
+/// factories, and uses the `none` attestation format, which is what platform
+/// passkeys send. Every value a relying party is supposed to check can be
+/// overridden per call, so a test can send a response that is wrong in
+/// exactly one way.
 struct SoftwareAuthenticator: Sendable {
     static let defaultRelyingPartyID = "example.com"
     static let defaultOrigin = "https://example.com"
 
-    let privateKey: P256.Signing.PrivateKey
     let credentialID: [UInt8]
 
-    init(credentialID: [UInt8]? = nil) {
-        self.privateKey = P256.Signing.PrivateKey()
+    /// This credential's public key as a COSE_Key.
+    let cosePublicKey: [UInt8]
+
+    /// Signs with this credential's private key, in the signature encoding
+    /// WebAuthn uses for the algorithm.
+    private let sign: @Sendable (Data) throws -> [UInt8]
+
+    private init(credentialID: [UInt8]?, cosePublicKey: [UInt8], sign: @escaping @Sendable (Data) throws -> [UInt8]) {
         self.credentialID = credentialID ?? (0..<16).map { _ in UInt8.random(in: .min ... .max) }
+        self.cosePublicKey = cosePublicKey
+        self.sign = sign
+    }
+
+    /// An ES256 credential: an EC2 key on P-256.
+    init(credentialID: [UInt8]? = nil) {
+        let key = P256.Signing.PrivateKey()
+        let raw = [UInt8](key.publicKey.rawRepresentation)
+        self.init(
+            credentialID: credentialID,
+            cosePublicKey: CBOR.map([
+                (CBOR.int(1), CBOR.int(2)),  // kty: EC2
+                (CBOR.int(3), CBOR.int(-7)),  // alg: ES256
+                (CBOR.int(-1), CBOR.int(1)),  // crv: P-256
+                (CBOR.int(-2), CBOR.bytes(Array(raw[0..<32]))),  // x
+                (CBOR.int(-3), CBOR.bytes(Array(raw[32..<64]))),  // y
+            ]),
+            sign: { [UInt8](try key.signature(for: $0).derRepresentation) }
+        )
+    }
+
+    /// An ES384 credential: an EC2 key on P-384.
+    static func es384() -> SoftwareAuthenticator {
+        let key = P384.Signing.PrivateKey()
+        let raw = [UInt8](key.publicKey.rawRepresentation)
+        return SoftwareAuthenticator(
+            credentialID: nil,
+            cosePublicKey: CBOR.map([
+                (CBOR.int(1), CBOR.int(2)),  // kty: EC2
+                (CBOR.int(3), CBOR.int(-35)),  // alg: ES384
+                (CBOR.int(-1), CBOR.int(2)),  // crv: P-384
+                (CBOR.int(-2), CBOR.bytes(Array(raw[0..<48]))),  // x
+                (CBOR.int(-3), CBOR.bytes(Array(raw[48..<96]))),  // y
+            ]),
+            sign: { [UInt8](try key.signature(for: $0).derRepresentation) }
+        )
+    }
+
+    /// An ML-DSA-65 credential: an AKP key (RFC 9964).
+    @available(macOS 26.0, iOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *)
+    static func mlDSA65() throws -> SoftwareAuthenticator {
+        let key = try MLDSA65.PrivateKey()
+        return SoftwareAuthenticator(
+            credentialID: nil,
+            cosePublicKey: akpCOSEPublicKey(algorithm: -49, publicKey: [UInt8](key.publicKey.rawRepresentation)),
+            sign: { [UInt8](try key.signature(for: $0)) }
+        )
+    }
+
+    /// An ML-DSA-87 credential: an AKP key (RFC 9964).
+    @available(macOS 26.0, iOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *)
+    static func mlDSA87() throws -> SoftwareAuthenticator {
+        let key = try MLDSA87.PrivateKey()
+        return SoftwareAuthenticator(
+            credentialID: nil,
+            cosePublicKey: akpCOSEPublicKey(algorithm: -50, publicKey: [UInt8](key.publicKey.rawRepresentation)),
+            sign: { [UInt8](try key.signature(for: $0)) }
+        )
     }
 
     /// The credential ID as the routes and the database spell it.
     var credentialIDBase64URL: String { encodeBase64URL(Data(credentialID)) }
-
-    /// This credential's public key as a COSE_Key: an EC2 key on P-256 for ES256.
-    var cosePublicKey: [UInt8] {
-        let raw = [UInt8](privateKey.publicKey.rawRepresentation)
-        return CBOR.map([
-            (CBOR.int(1), CBOR.int(2)),  // kty: EC2
-            (CBOR.int(3), CBOR.int(-7)),  // alg: ES256
-            (CBOR.int(-1), CBOR.int(1)),  // crv: P-256
-            (CBOR.int(-2), CBOR.bytes(Array(raw[0..<32]))),  // x
-            (CBOR.int(-3), CBOR.bytes(Array(raw[32..<64]))),  // y
-        ])
-    }
 
     // MARK: - Registration
 
@@ -81,28 +133,29 @@ struct SoftwareAuthenticator: Sendable {
     /// - Parameters:
     ///   - signCount: The authenticator's signature counter. Passkeys that
     ///     sync between devices always send 0.
-    ///   - signingKey: Signs with another key, as a forged assertion would.
+    ///   - forger: Signs with another authenticator's key, as a forged
+    ///     assertion would.
     func assertionCredentialJSON(
         challenge: [UInt8],
         signCount: UInt32 = 0,
         origin: String = defaultOrigin,
         relyingPartyID: String = defaultRelyingPartyID,
-        signingKey: P256.Signing.PrivateKey? = nil
+        signedBy forger: SoftwareAuthenticator? = nil
     ) throws -> String {
         let clientData = Self.clientDataJSON(type: "webauthn.get", challenge: challenge, origin: origin)
         // Flags: user present, user verified.
         let authData = Self.authenticatorDataPrefix(relyingPartyID: relyingPartyID, flags: 0x05, signCount: signCount)
 
-        // The signature covers the authenticator data followed by the hash of
-        // the client data. `signature(for:)` hashes its input with SHA-256.
+        // The signature covers the authenticator data followed by the SHA-256
+        // of the client data, whatever the credential's algorithm.
         let signedData = Data(authData) + Data(SHA256.hash(data: Data(clientData)))
-        let signature = try (signingKey ?? privateKey).signature(for: signedData).derRepresentation
+        let signature = try (forger ?? self).sign(signedData)
 
         return """
             {"id":"\(credentialIDBase64URL)","rawId":"\(credentialIDBase64URL)","type":"public-key",\
             "response":{"clientDataJSON":"\(Self.base64URL(clientData))",\
             "authenticatorData":"\(Self.base64URL(authData))",\
-            "signature":"\(Self.base64URL([UInt8](signature)))"}}
+            "signature":"\(Self.base64URL(signature))"}}
             """
     }
 
@@ -138,6 +191,15 @@ func rsaCOSEPublicKey(bits: Int, algorithm: Int) -> [UInt8] {
         (CBOR.int(3), CBOR.int(algorithm)),
         (CBOR.int(-1), CBOR.bytes(modulus)),  // n
         (CBOR.int(-2), CBOR.bytes([0x01, 0x00, 0x01])),  // e = 65537
+    ])
+}
+
+/// A COSE_Key of the Algorithm Key Pair type, which ML-DSA uses (RFC 9964).
+func akpCOSEPublicKey(algorithm: Int, publicKey: [UInt8]) -> [UInt8] {
+    CBOR.map([
+        (CBOR.int(1), CBOR.int(7)),  // kty: AKP
+        (CBOR.int(3), CBOR.int(algorithm)),
+        (CBOR.int(-1), CBOR.bytes(publicKey)),  // pub
     ])
 }
 

@@ -108,6 +108,27 @@ router.add(middleware: AuthRedirectMiddleware<AppContext>(loginPath: "/login"))
 installAuthRoutes(on: router, db: db, config: authConfig, logger: logger)
 ```
 
+#### Passkey algorithms
+
+`PasskeyConfiguration` takes an ordered `algorithms` list. It is offered to the
+browser when a passkey is created, and enforced when the new passkey is
+verified and at every sign-in. The default asks for a post-quantum passkey
+first and falls back to the ES256 passkey that authenticators make today:
+
+```swift
+PasskeyConfiguration(
+    relyingPartyID: "example.com",
+    relyingPartyName: "My App",
+    relyingPartyOrigin: "https://example.com",
+    algorithms: [.mlDSA65, .mlDSA87, .es256]  // the default
+)
+```
+
+A passkey whose algorithm is not in the list cannot register or sign in, so
+check which algorithms your stored passkeys use before you remove one. An
+empty list refuses every passkey. An ML-DSA-65 public key is about 2 KB and a
+signature about 3.3 KB, where an ES256 key is under 100 bytes.
+
 ### 5. Add login and registration pages
 
 The library provides embeddable Plot components. Wrap them in your app's layout:
