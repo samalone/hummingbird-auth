@@ -59,35 +59,58 @@ public struct InvitationService: Sendable {
         return invitation
     }
 
-    /// Atomically consume an invitation. Filters on `consumed_at IS NULL` to
-    /// prevent TOCTOU races where two concurrent registrations both consume
-    /// the same invitation.
+    /// Consume an invitation for one account, atomically.
+    ///
+    /// The invitation is marked with a single conditional `UPDATE`, so of any
+    /// number of concurrent callers the database lets exactly one find it
+    /// unconsumed. The others throw ``InvitationError/alreadyConsumed``.
+    ///
+    /// Call this inside the transaction that creates whatever the invitation
+    /// grants, so that losing the race rolls the rest back.
     ///
     /// Returns a `ConsumedInvitation` DTO describing the now-consumed
     /// invitation so callers can pass it to registration callbacks without
     /// re-fetching or projecting the Fluent model themselves.
+    ///
+    /// - Parameter database: The database to write to. Pass a transaction to
+    ///   consume the invitation together with other changes; defaults to the
+    ///   service's own database.
+    /// - Note: Fluent does not report how many rows an `UPDATE` changed, so
+    ///   the winner is identified by reading back who consumed the
+    ///   invitation. Two concurrent calls for the *same* account therefore
+    ///   both succeed, which still leaves the invitation with one account.
+    ///   A caller that grants something per call rather than per account
+    ///   must check for that itself after this returns.
     @discardableResult
-    public func consumeInvitation(_ invitation: Invitation, consumedByID: UUID) async throws -> ConsumedInvitation {
-        // Re-fetch with consumed_at == nil filter to narrow the race window.
-        guard let fresh = try await Invitation.query(on: db)
-            .filter(\.$id == invitation.requireID())
+    public func consumeInvitation(
+        _ invitation: Invitation,
+        consumedByID: UUID,
+        on database: (any Database)? = nil
+    ) async throws -> ConsumedInvitation {
+        let db = database ?? self.db
+        let id = try invitation.requireID()
+
+        try await Invitation.query(on: db)
+            .filter(\.$id == id)
             .filter(\.$consumedAt == nil)
-            .first()
+            .set(\.$consumedAt, to: Date())
+            .set(\.$consumedByID, to: consumedByID)
+            .update()
+
+        guard let fresh = try await Invitation.find(id, on: db),
+            fresh.consumedByID == consumedByID,
+            let consumedAt = fresh.consumedAt
         else {
             throw InvitationError.alreadyConsumed
         }
-        let now = Date()
-        fresh.consumedAt = now
-        fresh.consumedByID = consumedByID
-        try await fresh.save(on: db)
         logger.info("Invitation consumed: \(fresh.token.prefix(8))... by \(consumedByID)")
         return ConsumedInvitation(
-            id: try fresh.requireID(),
+            id: id,
             token: fresh.token,
             email: fresh.email,
             invitedByID: fresh.invitedByID,
             expiresAt: fresh.expiresAt,
-            consumedAt: now,
+            consumedAt: consumedAt,
             consumedByID: consumedByID
         )
     }

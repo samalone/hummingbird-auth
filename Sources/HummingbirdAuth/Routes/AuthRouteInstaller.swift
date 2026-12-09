@@ -172,41 +172,23 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
                 RegistrationCredential.self, from: credentialData
             )
 
-            // Create or reclaim user.
-            let user: Context.User
-            if var existing = try await Context.User.findByEmail(registrationEmail, on: db) {
-                let credentialCount = try await PasskeyCredential.query(on: db)
-                    .filter(\.$userID == existing.requireID())
-                    .count()
-                if credentialCount > 0 {
-                    throw HTTPError(.conflict, message: "A user with this email already exists")
-                }
-                existing.displayName = registrationDisplayName
-                try await existing.save(on: db)
-                user = existing
-            } else {
-                var newUser = Context.User(displayName: registrationDisplayName, email: registrationEmail)
-                // Auto-promote the first registered user to admin.
-                let userCount = try await Context.User.query(on: db).count()
-                if userCount == 0 {
-                    newUser.isAdmin = true
-                }
-                try await newUser.save(on: db)
-                user = newUser
-            }
-
-            let userID = try user.requireID()
-
-            _ = try await passkeyService.finishRegistration(
-                userID: userID,
-                name: "Passkey",
+            // Verify the passkey before anything is written. A response that
+            // fails here leaves no user behind and the invitation unconsumed.
+            let verifiedPasskey = try await passkeyService.verifyRegistration(
                 challenge: challengeBytes,
                 credentialCreationData: registrationCredential
             )
 
-            let consumedInvitation = try await invitationService.consumeInvitation(
-                invitation, consumedByID: userID
+            let (user, consumedInvitation): (Context.User, ConsumedInvitation) = try await completeRegistration(
+                email: registrationEmail,
+                displayName: registrationDisplayName,
+                passkey: verifiedPasskey,
+                invitation: invitation,
+                passkeyService: passkeyService,
+                invitationService: invitationService,
+                db: db
             )
+            let userID = try user.requireID()
             try await config.callbacks.onUserRegistered?(user, consumedInvitation)
 
             // Create session.
@@ -254,6 +236,86 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
 
         logger.info("User \(userID) logged out")
         return response
+    }
+}
+
+// MARK: - Registration
+
+/// Create the account for a verified passkey registration.
+///
+/// The user, the invitation's consumption and the passkey are written in one
+/// transaction, so the account is either created completely or not at all.
+/// In particular, a request that loses a race for the invitation is rolled
+/// back, and cannot keep an account it was not invited to create.
+///
+/// The caller's `onUserRegistered` callback and the new session come after
+/// the transaction commits. If either fails the account still exists, and the
+/// user can sign in with the passkey they just registered.
+///
+/// - Parameter invitation: The invitation being used. It may be stale: it is
+///   consumed with a conditional update, which fails if another registration
+///   got there first.
+/// - Throws: `HTTPError(.conflict)` if the email address belongs to an
+///   existing account that this invitation may not adopt, or
+///   ``InvitationError/alreadyConsumed``.
+func completeRegistration<User: FluentAuthUser>(
+    email: String,
+    displayName: String,
+    passkey: VerifiedPasskeyRegistration,
+    invitation: Invitation,
+    passkeyService: PasskeyService,
+    invitationService: InvitationService,
+    db: any Database
+) async throws -> (user: User, invitation: ConsumedInvitation) {
+    try await db.transaction { transaction in
+        let user: User
+        var adoptedExistingAccount = false
+        if var existing = try await User.findByEmail(email, on: transaction) {
+            adoptedExistingAccount = true
+            let credentialCount = try await PasskeyCredential.query(on: transaction)
+                .filter(\.$userID == existing.requireID())
+                .count()
+            // An account without a passkey can be adopted, but only through
+            // an invitation that was addressed to its email. Otherwise
+            // anyone holding an open invitation could take over such an
+            // account, with its data and admin flag, by typing its email.
+            let invitedByEmail = invitation.email.map { $0.lowercased() == email.lowercased() } ?? false
+            guard credentialCount == 0, invitedByEmail else {
+                throw HTTPError(.conflict, message: "A user with this email already exists")
+            }
+            existing.displayName = displayName
+            try await existing.save(on: transaction)
+            user = existing
+        } else {
+            var newUser = User(displayName: displayName, email: email)
+            // Auto-promote the first registered user to admin.
+            if try await User.query(on: transaction).count() == 0 {
+                newUser.isAdmin = true
+            }
+            try await newUser.save(on: transaction)
+            user = newUser
+        }
+
+        let userID = try user.requireID()
+        // The invitation's consumed_by_id refers to the user, so the user
+        // has to exist first.
+        let consumedInvitation = try await invitationService.consumeInvitation(
+            invitation, consumedByID: userID, on: transaction
+        )
+        // Two registrations adopting the same account through the same
+        // invitation both pass `consumeInvitation`, which only tells accounts
+        // apart. The second has by now waited for the first to commit, so
+        // count again: the invitation grants the account one passkey.
+        if adoptedExistingAccount {
+            let credentialCount = try await PasskeyCredential.query(on: transaction)
+                .filter(\.$userID == userID)
+                .count()
+            guard credentialCount == 0 else {
+                throw HTTPError(.conflict, message: "A user with this email already exists")
+            }
+        }
+        try await passkeyService.storeCredential(passkey, userID: userID, name: "Passkey", on: transaction)
+        return (user, consumedInvitation)
     }
 }
 

@@ -82,9 +82,11 @@ let package = Package(
                 "HummingbirdAuthCore",
                 "HummingbirdAuthOAuth",
                 "HummingbirdAuthViews",
+                .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "FluentSQLiteDriver", package: "fluent-sqlite-driver"),
                 .product(name: "HummingbirdTesting", package: "hummingbird"),
                 .product(name: "Plot", package: "Plot"),
+                .product(name: "WebAuthn", package: "swift-webauthn"),
             ]
         ),
     ]
