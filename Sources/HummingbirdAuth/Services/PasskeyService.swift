@@ -160,7 +160,7 @@ public struct PasskeyService: Sendable {
             credentialID: normalizeToBase64URL(credential.id),
             publicKey: encodeBase64URL(Data(credential.publicKey)),
             signCount: Int64(credential.signCount),
-            aaguid: credential.aaguid.map { String(describing: $0) }
+            aaguid: credential.aaguid.map { PasskeyCredential.aaguidString($0.id) }
         )
     }
 

@@ -95,19 +95,22 @@ struct SoftwareAuthenticator: Sendable {
     /// The `PublicKeyCredential` JSON that `navigator.credentials.create()`
     /// would return for `challenge`.
     ///
-    /// - Parameter cosePublicKey: Overrides the public key in the attested
-    ///   credential data, to register a key of another algorithm.
+    /// - Parameters:
+    ///   - cosePublicKey: Overrides the public key in the attested
+    ///     credential data, to register a key of another algorithm.
+    ///   - aaguid: The 16 bytes that identify the authenticator's model.
     func registrationCredentialJSON(
         challenge: [UInt8],
         origin: String = defaultOrigin,
         relyingPartyID: String = defaultRelyingPartyID,
-        cosePublicKey: [UInt8]? = nil
+        cosePublicKey: [UInt8]? = nil,
+        aaguid: [UInt8] = [UInt8](repeating: 0, count: 16)
     ) -> String {
         let clientData = Self.clientDataJSON(type: "webauthn.create", challenge: challenge, origin: origin)
 
         // Flags: user present, user verified, attested credential data included.
         var authData = Self.authenticatorDataPrefix(relyingPartyID: relyingPartyID, flags: 0x45, signCount: 0)
-        authData += [UInt8](repeating: 0, count: 16)  // AAGUID
+        authData += aaguid
         authData += [UInt8(credentialID.count >> 8), UInt8(credentialID.count & 0xFF)]
         authData += credentialID
         authData += cosePublicKey ?? self.cosePublicKey
