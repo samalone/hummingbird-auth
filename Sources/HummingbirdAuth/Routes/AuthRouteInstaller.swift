@@ -64,8 +64,7 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
     }
 
     auth.post("finish-login") { request, context -> Response in
-        let bodyBuffer = try await request.body.collect(upTo: 1024 * 1024)
-        let body = try JSONDecoder().decode(FinishLoginRequest.self, from: Data(bodyBuffer.readableBytesView))
+        let body = try await decodeCeremonyBody(FinishLoginRequest.self, from: request, context: context)
 
         let challengeBytes = try decodeBase64URL(body.challengeBase64)
         let _ = try await passkeyService.verifyChallenge(challengeBytes, type: .authentication)
@@ -142,11 +141,8 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
             db: db, logger: logger, config: invitationConfig
         )
 
-        auth.post("begin-registration") { request, _ -> Response in
-            let bodyBuffer = try await request.body.collect(upTo: 1024 * 1024)
-            let body = try JSONDecoder().decode(
-                BeginRegistrationRequest.self, from: Data(bodyBuffer.readableBytesView)
-            )
+        auth.post("begin-registration") { request, context -> Response in
+            let body = try await decodeCeremonyBody(BeginRegistrationRequest.self, from: request, context: context)
 
             let invitation = try await invitationService.validateToken(body.invitationToken)
 
@@ -181,10 +177,7 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
         }
 
         auth.post("finish-registration") { request, context -> Response in
-            let bodyBuffer = try await request.body.collect(upTo: 1024 * 1024)
-            let body = try JSONDecoder().decode(
-                FinishRegistrationRequest.self, from: Data(bodyBuffer.readableBytesView)
-            )
+            let body = try await decodeCeremonyBody(FinishRegistrationRequest.self, from: request, context: context)
 
             let challengeBytes = try decodeBase64URL(body.challengeBase64)
             let challenge = try await passkeyService.verifyChallenge(challengeBytes, type: .registration)
@@ -442,6 +435,46 @@ struct FinishRegistrationResponse: Codable {
 }
 
 // MARK: - Helpers
+
+/// Decode the JSON body of a passkey ceremony request, refusing a request
+/// that does not declare it as `application/json`.
+///
+/// The declaration is what keeps other sites out. A page on another site can
+/// make a browser post a body here with a plain HTML form, but a form can
+/// only send `application/x-www-form-urlencoded`, `multipart/form-data` or
+/// `text/plain`; anything else needs a CORS preflight, which these routes do
+/// not answer. Without the check, `enctype="text/plain"` could deliver an
+/// attacker's own finished sign-in and leave the victim's browser signed in
+/// to the attacker's account (login CSRF). `CSRFMiddleware` does not cover
+/// that case, because a signed-out browser has no session token to check.
+///
+/// Every ceremony route that reads a body must read it through here.
+func decodeCeremonyBody<Body: Decodable>(
+    _ type: Body.Type, from request: Request, context: some RequestContext
+) async throws -> Body {
+    guard request.declaresJSONBody else {
+        context.logger.warning(
+            "Passkey request refused",
+            metadata: context.authLogMetadata(request, ["reason": "the body is not declared as application/json"]))
+        throw HTTPError(.unsupportedMediaType, message: "This endpoint accepts application/json only")
+    }
+    let buffer = try await request.body.collect(upTo: 1024 * 1024)
+    return try JSONDecoder().decode(type, from: Data(buffer.readableBytesView))
+}
+
+extension Request {
+    /// Whether the `Content-Type` header's media type is exactly
+    /// `application/json`, whatever parameters follow it.
+    ///
+    /// Deliberately strict: a value this does not recognise is refused, so a
+    /// header written to look like JSON to the server and like a form to the
+    /// browser (`text/plain; application/json`) gets nowhere.
+    var declaresJSONBody: Bool {
+        guard let contentType = headers[.contentType] else { return false }
+        let mediaType = contentType.prefix { $0 != ";" }.trimmingCharacters(in: .whitespaces)
+        return mediaType.lowercased() == "application/json"
+    }
+}
 
 func jsonResponse<T: Encodable & ResponseEncodable>(_ value: T) throws -> Response {
     let data = try JSONEncoder().encode(value)
