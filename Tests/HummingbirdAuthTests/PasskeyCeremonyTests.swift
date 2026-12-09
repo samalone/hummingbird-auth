@@ -586,7 +586,7 @@ struct PasskeyRegistrationAtomicityTests {
                         credentialID: loser.credentialIDBase64URL,
                         publicKey: encodeBase64URL(Data(loser.cosePublicKey)),
                         signCount: 0,
-                        aaguid: nil),
+                        aaguid: nil, algorithm: .es256),
                     invitation: stale,
                     passkeyService: PasskeyService(
                         db: app.db, logger: app.logger, config: PasskeyTestApp.passkeyConfiguration),
@@ -621,7 +621,7 @@ struct PasskeyRegistrationAtomicityTests {
                         credentialID: taken.credentialIDBase64URL,
                         publicKey: encodeBase64URL(Data(taken.cosePublicKey)),
                         signCount: 0,
-                        aaguid: nil),
+                        aaguid: nil, algorithm: .es256),
                     invitation: invitation,
                     passkeyService: PasskeyService(
                         db: app.db, logger: app.logger, config: PasskeyTestApp.passkeyConfiguration),

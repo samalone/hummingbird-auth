@@ -31,6 +31,11 @@ public final class PasskeyCredential: Model, @unchecked Sendable {
     @OptionalField(key: "aaguid")
     public var aaguid: String?
 
+    /// The COSE identifier of the passkey's signature algorithm, or nil for
+    /// a passkey stored before the library recorded it. See ``algorithm``.
+    @OptionalField(key: "algorithm")
+    public var coseAlgorithm: Int?
+
     @Timestamp(key: "created_at", on: .create)
     public var createdAt: Date?
 
@@ -61,6 +66,20 @@ public final class PasskeyCredential: Model, @unchecked Sendable {
 }
 
 extension PasskeyCredential {
+    /// The passkey's signature algorithm, if it is known.
+    ///
+    /// At registration this is what the registering browser declared. Each
+    /// sign-in then overwrites it with the algorithm the signature was
+    /// verified with, which is also how a passkey registered before the
+    /// column existed gets a value. It is for showing people which kind of
+    /// key a passkey is. Do not base a privilege on it: use the session's
+    /// algorithm (`AuthSession.signInAlgorithm`, `context.signInAlgorithm`),
+    /// which is recorded from a verified signature.
+    public var algorithm: PasskeyAlgorithm? {
+        get { coseAlgorithm.flatMap(PasskeyAlgorithm.init(rawValue:)) }
+        set { coseAlgorithm = newValue?.rawValue }
+    }
+
     /// The spelling the `aaguid` column holds: lowercase, as the FIDO
     /// metadata service and the published AAGUID lists write it.
     static func aaguidString(_ uuid: UUID) -> String {

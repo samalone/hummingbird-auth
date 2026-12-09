@@ -35,6 +35,24 @@ public protocol AuthRequestContextProtocol: RequestContext {
     /// CSRF token from the current session, for embedding in forms.
     var csrfToken: String? { get set }
 
+    /// The algorithm of the passkey signature that established this session,
+    /// or nil when there is no session or it was not established by a
+    /// verified signature (see below). Set by `SessionMiddleware`.
+    ///
+    /// Use it to tie a privilege to how the user signed in, for example
+    /// requiring `signInAlgorithm?.isQuantumResistant == true` before an
+    /// administrative action. It is the value recorded when the sign-in's
+    /// signature was verified, not the algorithm a stored passkey claims.
+    ///
+    /// It is nil for a session created by registering, because registration
+    /// verifies no signature, and for sessions created before the library
+    /// recorded it. During a masquerade it describes the admin's sign-in.
+    ///
+    /// **Opt-in.** The default implementation stores nothing and always
+    /// returns nil. To receive the value, declare the stored property in
+    /// your context: `var signInAlgorithm: PasskeyAlgorithm?`.
+    var signInAlgorithm: PasskeyAlgorithm? { get set }
+
     /// The path prefix under which the app is mounted, e.g. `"/prospero"`,
     /// or `""` when mounted at the domain root. Used by library handlers
     /// when they need to emit absolute redirect URLs that stay inside the app.
@@ -47,6 +65,13 @@ public protocol AuthRequestContextProtocol: RequestContext {
 
 extension AuthRequestContextProtocol {
     public var mountPath: String { "" }
+
+    /// The default for a context that does not declare the stored property:
+    /// nothing is kept, so the value is always nil.
+    public var signInAlgorithm: PasskeyAlgorithm? {
+        get { nil }
+        set {}
+    }
 }
 
 /// Marker refinement of `AuthRequestContextProtocol` that guarantees the
@@ -99,6 +124,7 @@ public struct AuthenticatedContext<Parent: AuthRequestContextProtocol>: ChildReq
     public let masqueradingAs: String?
     public let realUserID: UUID?
     public let csrfToken: String?
+    public let signInAlgorithm: PasskeyAlgorithm?
     public let mountPath: String
 
     public init(context: Parent) throws {
@@ -111,6 +137,7 @@ public struct AuthenticatedContext<Parent: AuthRequestContextProtocol>: ChildReq
         self.masqueradingAs = context.masqueradingAs
         self.realUserID = context.realUserID
         self.csrfToken = context.csrfToken
+        self.signInAlgorithm = context.signInAlgorithm
         self.mountPath = context.mountPath
     }
 }
@@ -129,6 +156,7 @@ public struct AdminContext<Parent: AuthRequestContextProtocol>: ChildRequestCont
     public let masqueradingAs: String?
     public let realUserID: UUID?
     public let csrfToken: String?
+    public let signInAlgorithm: PasskeyAlgorithm?
     public let mountPath: String
 
     public init(context: Parent) throws {
@@ -146,6 +174,7 @@ public struct AdminContext<Parent: AuthRequestContextProtocol>: ChildRequestCont
         self.masqueradingAs = context.masqueradingAs
         self.realUserID = context.realUserID
         self.csrfToken = context.csrfToken
+        self.signInAlgorithm = context.signInAlgorithm
         self.mountPath = context.mountPath
     }
 }

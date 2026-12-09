@@ -13,6 +13,8 @@ public func addAuthMigrations(to fluent: Fluent, userTable: String = "users") as
     await fluent.migrations.add(CreateAuthSessions(userTable: userTable))
     await fluent.migrations.add(CreateInvitations(userTable: userTable))
     await fluent.migrations.add(NormalizePasskeyAAGUIDs())
+    await fluent.migrations.add(AddPasskeyCredentialAlgorithm())
+    await fluent.migrations.add(AddAuthSessionAlgorithm())
 }
 
 public struct CreatePasskeyChallenges: AsyncMigration {
@@ -155,4 +157,42 @@ public struct NormalizePasskeyAAGUIDs: AsyncMigration {
     }
 
     public func revert(on database: Database) async throws {}
+}
+
+/// Adds `algorithm` to the passkeys: the COSE identifier of each passkey's
+/// signature algorithm. Existing rows start empty and are filled in when the
+/// passkey next signs in.
+public struct AddPasskeyCredentialAlgorithm: AsyncMigration {
+    public init() {}
+
+    public func prepare(on database: Database) async throws {
+        try await database.schema(PasskeyCredential.schema)
+            .field("algorithm", .int)
+            .update()
+    }
+
+    public func revert(on database: Database) async throws {
+        try await database.schema(PasskeyCredential.schema)
+            .deleteField("algorithm")
+            .update()
+    }
+}
+
+/// Adds `algorithm` to the sessions: the COSE identifier of the algorithm
+/// that verified the sign-in each session came from. Existing sessions keep
+/// it empty.
+public struct AddAuthSessionAlgorithm: AsyncMigration {
+    public init() {}
+
+    public func prepare(on database: Database) async throws {
+        try await database.schema(AuthSession.schema)
+            .field("algorithm", .int)
+            .update()
+    }
+
+    public func revert(on database: Database) async throws {
+        try await database.schema(AuthSession.schema)
+            .deleteField("algorithm")
+            .update()
+    }
 }

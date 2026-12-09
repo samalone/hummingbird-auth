@@ -30,6 +30,23 @@ public enum PasskeyAlgorithm: Int, Sendable, Hashable, CaseIterable {
     /// RSASSA-PSS with SHA-512.
     case ps512 = -39
 
+    /// The algorithm's usual name, for showing to people: `ML-DSA-65`, `ES256`.
+    public var name: String {
+        switch self {
+        case .mlDSA65: "ML-DSA-65"
+        case .mlDSA87: "ML-DSA-87"
+        case .es256: "ES256"
+        case .es384: "ES384"
+        case .es512: "ES512"
+        case .rs256: "RS256"
+        case .rs384: "RS384"
+        case .rs512: "RS512"
+        case .ps256: "PS256"
+        case .ps384: "PS384"
+        case .ps512: "PS512"
+        }
+    }
+
     /// Whether the algorithm is believed to resist attack by a quantum computer.
     public var isQuantumResistant: Bool {
         switch self {

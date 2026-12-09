@@ -28,11 +28,24 @@ public func installProfileRoutes<Context: CSRFProtectedContext, Page: ResponseGe
     render: @escaping @Sendable (ProfileViewModel, AuthenticatedContext<Context>) -> Page
 ) where Context.User: FluentAuthUser {
 
+    // The user's passkeys, oldest first, for the profile page.
+    @Sendable func passkeys(of userID: UUID) async throws -> [ProfilePasskeyViewModel] {
+        try await PasskeyCredential.query(on: db)
+            .filter(\.$userID == userID)
+            .sort(\.$createdAt, .ascending)
+            .all()
+            .map {
+                ProfilePasskeyViewModel(
+                    id: try $0.requireID(), name: $0.name, createdAt: $0.createdAt, algorithm: $0.algorithm)
+            }
+    }
+
     router.get("/profile") { request, context -> Response in
         let vm = ProfileViewModel(
             displayName: context.user.displayName,
             email: context.user.email,
-            csrfToken: context.csrfToken
+            csrfToken: context.csrfToken,
+            passkeys: try await passkeys(of: context.user.id!)
         )
         return try render(vm, context).response(from: request, context: context)
     }
@@ -53,7 +66,8 @@ public func installProfileRoutes<Context: CSRFProtectedContext, Page: ResponseGe
             displayName: user.displayName,
             email: user.email,
             savedMessage: "Profile updated.",
-            csrfToken: context.csrfToken
+            csrfToken: context.csrfToken,
+            passkeys: try await passkeys(of: context.user.id!)
         )
         return try render(vm, context).response(from: request, context: context)
     }

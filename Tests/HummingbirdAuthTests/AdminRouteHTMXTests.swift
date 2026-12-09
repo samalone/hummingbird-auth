@@ -26,6 +26,7 @@ struct TestContext: CSRFProtectedContext {
     var realUserID: UUID?
     var csrfToken: String?
     var csrfSkipped: Bool = false
+    var signInAlgorithm: PasskeyAlgorithm?
 
     init(source: ApplicationRequestContextSource) {
         self.coreContext = .init(source: source)

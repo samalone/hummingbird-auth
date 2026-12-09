@@ -130,8 +130,20 @@ func withSessionApp(
             "masqueradingAs": context.masqueradingAs ?? "",
             "realUser": context.realUserID?.uuidString ?? "",
             "csrfToken": context.csrfToken ?? "",
+            "signInAlgorithm": context.signInAlgorithm?.name ?? "",
         ])
         return Response(status: .ok, body: .init(byteBuffer: ByteBuffer(bytes: body)))
+    }
+    // The same question asked of the contexts the library derives.
+    router.group(context: AuthenticatedContext<TestContext>.self).get("/whoami/authenticated") { _, context -> Response in
+        Response(status: .ok, body: .init(byteBuffer: ByteBuffer(string: context.signInAlgorithm?.name ?? "")))
+    }
+    router.group(context: AdminContext<TestContext>.self).get("/whoami/admin") { _, context -> Response in
+        Response(status: .ok, body: .init(byteBuffer: ByteBuffer(string: context.signInAlgorithm?.name ?? "")))
+    }
+    installProfileRoutes(on: router.group(context: AuthenticatedContext<TestContext>.self), db: db) { model, _ in
+        // One line per passkey: name, then algorithm.
+        model.passkeys.map { "\($0.name)=\($0.algorithm?.name ?? "unknown")" }.joined(separator: "\n")
     }
 
     var app = Application(

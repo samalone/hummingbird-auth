@@ -132,6 +132,7 @@ where Context.User: FluentAuthUser {
             context.user = owner
         }
         context.csrfToken = session.csrfToken
+        context.signInAlgorithm = session.signInAlgorithm
 
         // Consume flash messages (one-time display).
         let flashes = session.consumeFlashMessages()

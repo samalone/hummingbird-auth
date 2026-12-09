@@ -82,7 +82,9 @@ await fluent.migrations.add(CreateUsers())
 await addAuthMigrations(to: fluent, userTable: AppUser.schema)
 ```
 
-`addAuthMigrations` also adds one data migration, `NormalizePasskeyAAGUIDs`.
+`addAuthMigrations` also adds two nullable `algorithm` columns, one on the
+passkeys and one on the sessions (`AddPasskeyCredentialAlgorithm`,
+`AddAuthSessionAlgorithm`), and one data migration, `NormalizePasskeyAAGUIDs`.
 Earlier releases stored each passkey's AAGUID (the identifier of the
 authenticator model) wrapped in a Swift type description; the migration
 rewrites those rows as a lowercase UUID string, which is what new passkeys
@@ -137,6 +139,36 @@ signature about 3.3 KB, where an ES256 key is under 100 bytes. The library's
 `public_key` column is a Fluent `.string`, which is unbounded text on Postgres
 and SQLite; on a database that gives `.string` a length limit, widen that
 column before you allow ML-DSA.
+
+#### Which algorithm a passkey and a session use
+
+Each passkey records its algorithm (`PasskeyCredential.algorithm`), and
+`ProfileViewModel.passkeys` lists a user's passkeys with it, so a page can
+show which kind of key each one is. A passkey registered before this was
+recorded has none until it next signs in.
+
+Each session records the algorithm that verified the sign-in it came from.
+`SessionMiddleware` puts it on the request context as `signInAlgorithm`, and
+`AuthenticatedContext` and `AdminContext` carry it too. To receive it, add the
+stored property to your context; without it the value is always nil:
+
+```swift
+struct AppContext: CSRFProtectedContext {
+    // ...
+    var signInAlgorithm: PasskeyAlgorithm?
+}
+
+// Later, for example before an administrative action:
+guard context.signInAlgorithm?.isQuantumResistant == true else {
+    throw HTTPError(.forbidden, message: "Sign in with a post-quantum passkey to do this")
+}
+```
+
+Base such a rule on the session's value, never on a stored passkey's: the
+session's is recorded from a verified signature, the passkey's starts as
+whatever the registering browser declared. A session created by registering
+has no algorithm, because registration verifies no signature; the user's
+next sign-in has one.
 
 #### Security keys
 

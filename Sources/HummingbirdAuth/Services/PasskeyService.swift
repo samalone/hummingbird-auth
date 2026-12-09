@@ -33,6 +33,22 @@ public struct VerifiedPasskeyRegistration: Sendable {
     public let publicKey: String
     public let signCount: Int64
     public let aaguid: String?
+    /// The passkey's signature algorithm, as the registering browser
+    /// declared it. It is one of the service's ``PasskeyService/algorithms``,
+    /// or the registration would have been refused.
+    public let algorithm: PasskeyAlgorithm?
+}
+
+/// A sign-in whose signature has been verified.
+///
+/// It has no public initialiser, so the only way to get one is
+/// ``PasskeyService/verifyAuthentication(expectedChallenge:credential:credentialPublicKey:credentialCurrentSignCount:)``.
+public struct VerifiedPasskeySignIn: Sendable {
+    /// The stored passkey that signed in, with its new signature count.
+    public let credential: PasskeyCredential
+    /// The algorithm the signature was verified with. This is the value to
+    /// record on the session and to base privileges on.
+    public let algorithm: PasskeyAlgorithm?
 }
 
 /// Manages WebAuthn passkey registration and authentication ceremonies.
@@ -186,7 +202,8 @@ public struct PasskeyService: Sendable {
             credentialID: normalizeToBase64URL(credential.id),
             publicKey: encodeBase64URL(Data(credential.publicKey)),
             signCount: Int64(credential.signCount),
-            aaguid: credential.aaguid.map { PasskeyCredential.aaguidString($0.id) }
+            aaguid: credential.aaguid.map { PasskeyCredential.aaguidString($0.id) },
+            algorithm: PasskeyAlgorithm(rawValue: credential.algorithm.rawValue)
         )
     }
 
@@ -211,6 +228,7 @@ public struct PasskeyService: Sendable {
             transports: nil,
             aaguid: verified.aaguid
         )
+        stored.algorithm = verified.algorithm
         try await stored.save(on: database ?? db)
         return stored
     }
@@ -252,12 +270,37 @@ public struct PasskeyService: Sendable {
     ///
     /// A stored passkey whose algorithm is not in ``algorithms`` is refused
     /// before its signature is checked.
+    ///
+    /// - Returns: The stored passkey. To learn which algorithm verified the
+    ///   signature, call
+    ///   ``verifyAuthentication(expectedChallenge:credential:credentialPublicKey:credentialCurrentSignCount:)``
+    ///   instead.
     public func finishAuthentication(
         expectedChallenge: [UInt8],
         credential: AuthenticationCredential,
         credentialPublicKey: [UInt8],
         credentialCurrentSignCount: UInt32
     ) async throws -> PasskeyCredential {
+        try await verifyAuthentication(
+            expectedChallenge: expectedChallenge,
+            credential: credential,
+            credentialPublicKey: credentialPublicKey,
+            credentialCurrentSignCount: credentialCurrentSignCount
+        ).credential
+    }
+
+    /// Verify a sign-in response against a stored passkey, and report the
+    /// algorithm its signature was verified with.
+    ///
+    /// A stored passkey whose algorithm is not in ``algorithms`` is refused
+    /// before its signature is checked. The stored passkey's signature count
+    /// and algorithm are updated.
+    public func verifyAuthentication(
+        expectedChallenge: [UInt8],
+        credential: AuthenticationCredential,
+        credentialPublicKey: [UInt8],
+        credentialCurrentSignCount: UInt32
+    ) async throws -> VerifiedPasskeySignIn {
         let verified: VerifiedAuthentication
         do {
             verified = try webAuthn.finishAuthentication(
@@ -279,9 +322,13 @@ public struct PasskeyService: Sendable {
             throw PasskeyError.credentialNotFound
         }
 
+        // The algorithm comes from the key the signature was just verified
+        // with, so it also fills in a passkey stored before it was recorded.
+        let algorithm = PasskeyAlgorithm(rawValue: verified.algorithm.rawValue)
         stored.signCount = Int64(verified.newSignCount)
+        stored.algorithm = algorithm
         try await stored.save(on: db)
-        return stored
+        return VerifiedPasskeySignIn(credential: stored, algorithm: algorithm)
     }
 
     /// The error to throw when swift-webauthn refuses a response.

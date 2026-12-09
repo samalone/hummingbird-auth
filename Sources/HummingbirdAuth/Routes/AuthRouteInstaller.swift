@@ -83,12 +83,13 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
             }
 
             let publicKeyBytes = try decodeBase64URL(storedPasskey.publicKey)
-            let verifiedPasskey = try await passkeyService.finishAuthentication(
+            let signIn = try await passkeyService.verifyAuthentication(
                 expectedChallenge: challengeBytes,
                 credential: credential,
                 credentialPublicKey: publicKeyBytes,
                 credentialCurrentSignCount: UInt32(storedPasskey.signCount)
             )
+            let verifiedPasskey = signIn.credential
 
             // Load the user.
             guard let user = try await Context.User.find(verifiedPasskey.userID, on: db) else {
@@ -100,14 +101,19 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
             let session = AuthSession(
                 userID: verifiedPasskey.userID,
                 token: sessionToken,
-                expiresAt: Date().addingTimeInterval(config.session.sessionTTL)
+                expiresAt: Date().addingTimeInterval(config.session.sessionTTL),
+                // From the signature just verified, not from the stored row.
+                signInAlgorithm: signIn.algorithm
             )
             try await session.save(on: db)
             context.logger.notice(
                 "Session created",
                 metadata: context.authLogMetadata(
                     request,
-                    ["cause": "sign-in", "session": session.id.logValue, "user": verifiedPasskey.userID.logValue]))
+                    [
+                        "cause": "sign-in", "session": session.id.logValue, "user": verifiedPasskey.userID.logValue,
+                        "algorithm": "\(signIn.algorithm?.name ?? "-")",
+                    ]))
 
             // Callback.
             try await config.callbacks.onUserLoggedIn?(user)
@@ -215,7 +221,9 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
                 let userID = try user.requireID()
                 try await config.callbacks.onUserRegistered?(user, consumedInvitation)
 
-                // Create session.
+                // Create session. It records no sign-in algorithm:
+                // registering verifies no signature, so there is nothing
+                // verified to record. The next sign-in's session has one.
                 let sessionToken = generateSecureToken()
                 let session = AuthSession(
                     userID: userID,
