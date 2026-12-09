@@ -22,8 +22,9 @@ let package = Package(
         // Since `edgewood.3` it leaves RS1 (SHA-1) out of the default algorithm lists, exposes the
         // credential's COSE algorithm, and adds a per-call `allowedAlgorithms` policy to
         // `finishAuthentication`. `edgewood.4` verifies each RSA algorithm with its own digest
-        // and rejects RSA keys shorter than 2048 bits.
-        .package(url: "https://github.com/edgewoodsailing/swift-webauthn.git", exact: "1.0.0-beta.4-edgewood.4"),
+        // and rejects RSA keys shorter than 2048 bits. `edgewood.5` can verify ML-DSA-65 and
+        // ML-DSA-87 (RFC 9964), which an app has to ask for, and needs swift-crypto 4.5.1.
+        .package(url: "https://github.com/edgewoodsailing/swift-webauthn.git", exact: "1.0.0-beta.4-edgewood.5"),
         .package(url: "https://github.com/samalone/Plot.git", branch: "samalone/all-fixes"),
         .package(url: "https://github.com/samalone/plot-htmx.git", branch: "main"),
         .package(url: "https://github.com/vapor/fluent-sqlite-driver.git", from: "4.0.0"),

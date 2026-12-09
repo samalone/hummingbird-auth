@@ -1,5 +1,5 @@
 {
-  "originHash" : "614c28a53922041b56f8751dd16aca44a3f21709d9e29ad930243f75ec24e08d",
+  "originHash" : "fb3f60dd0922b3b0d17d24975a1d8d1034ce03e993b5d27d62f3820f53bf6733",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -150,8 +150,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-certificates.git",
       "state" : {
-        "revision" : "24ccdeeeed4dfaae7955fcac9dbf5489ed4f1a25",
-        "version" : "1.18.0"
+        "revision" : "ac5e08be49ab662815859ef1029b757fa857ae2c",
+        "version" : "1.21.2"
       }
     },
     {
@@ -177,8 +177,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-crypto.git",
       "state" : {
-        "revision" : "bb4ba815dab96d4edc1e0b86d7b9acf9ff973a84",
-        "version" : "4.3.1"
+        "revision" : "b0b1963823fe828065ef49c09c8c9489f43cf7be",
+        "version" : "5.2.0"
       }
     },
     {
@@ -240,8 +240,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-nio-extras.git",
       "state" : {
-        "revision" : "abcf5312eb8ed2fb11916078aef7c46b06f20813",
-        "version" : "1.33.0"
+        "revision" : "4534b6f4cbe78fb0948613f9c141c7f2542e5664",
+        "version" : "1.35.4"
       }
     },
     {
@@ -312,8 +312,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/edgewoodsailing/swift-webauthn.git",
       "state" : {
-        "revision" : "29c77f84acc669ee1e2e329dec76f15fbdf7eeda",
-        "version" : "1.0.0-beta.4-edgewood.4"
+        "revision" : "7462cda9cc7936b638f69409374553c447dd24f4",
+        "version" : "1.0.0-beta.4-edgewood.5"
       }
     }
   ],
