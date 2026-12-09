@@ -1,5 +1,6 @@
 import Plot
 import PlotHTMX
+import HummingbirdAuthCore
 
 /// Embeddable login form component with a passkey button.
 ///
@@ -42,7 +43,7 @@ public struct LoginView: Component {
                 .class("auth-error")
                 .hidden(true)
 
-            Node.input(.type(.hidden), .id("auth-return-url"), .value(returnURL ?? ""))
+            Node.input(.type(.hidden), .id("auth-return-url"), .value(returnURL.flatMap(validateReturnURL) ?? ""))
 
             Element(name: "button") {
                 Text("Sign in with Passkey")
