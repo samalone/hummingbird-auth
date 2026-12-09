@@ -34,6 +34,19 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
 
     let auth = router.group(RouterPath(config.pathPrefix))
 
+    // MARK: - CSRF token for the ceremony script
+
+    // A browser that is already signed in is session-authenticated, so
+    // CSRFMiddleware wants the session's token on the ceremony POSTs below.
+    // The passkey script asks for it here when a ceremony starts. Only a
+    // same-origin page can read the answer, which is what makes this as safe
+    // as putting the token in the page.
+    auth.get("csrf-token") { _, context -> Response in
+        var response = try jsonResponse(CSRFTokenResponse(csrfToken: context.csrfToken))
+        response.headers[.cacheControl] = "no-store"
+        return response
+    }
+
     // MARK: - Login
 
     auth.post("begin-login") { _, _ -> Response in
@@ -86,6 +99,7 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
             expiresAt: Date().addingTimeInterval(config.session.sessionTTL)
         )
         try await session.save(on: db)
+        try await deleteReplacedSession(request, on: db)
 
         // Callback.
         try await config.callbacks.onUserLoggedIn?(user)
@@ -199,6 +213,7 @@ public func installAuthRoutes<Context: CSRFProtectedContext>(
                 expiresAt: Date().addingTimeInterval(config.session.sessionTTL)
             )
             try await session.save(on: db)
+            try await deleteReplacedSession(request, on: db)
 
             // Freshly-registered user is now logged in — send them
             // wherever post-login traffic normally lands.
@@ -319,6 +334,18 @@ func completeRegistration<User: FluentAuthUser>(
     }
 }
 
+/// Delete the session a browser was using when it signed in again or
+/// registered, so the old session does not stay valid with no browser
+/// holding it. `SessionMiddleware` has already removed a cookie that has no
+/// live session, and `CSRFMiddleware` has checked the request, so a cookie
+/// seen here belongs to the caller.
+func deleteReplacedSession(_ request: Request, on db: any Database) async throws {
+    guard let oldToken = request.cookies[SessionConfiguration.cookieName]?.value else { return }
+    try await AuthSession.query(on: db)
+        .filter(\.$token == oldToken)
+        .delete()
+}
+
 // MARK: - Request/Response Types
 
 struct BeginLoginResponse: Codable, ResponseEncodable {
@@ -341,6 +368,11 @@ struct BeginRegistrationRequest: Codable {
     let displayName: String
     let email: String
     let invitationToken: String
+}
+
+struct CSRFTokenResponse: Codable, ResponseEncodable {
+    /// The session's CSRF token, or absent when the caller has no session.
+    let csrfToken: String?
 }
 
 struct BeginRegistrationResponse: Codable, ResponseEncodable {

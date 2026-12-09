@@ -17,7 +17,7 @@ import Testing
 /// An app set up the way the consuming apps set theirs up: `SessionMiddleware`
 /// then `CSRFMiddleware` on the whole router, with the passkey routes under
 /// them.
-struct StaleCookieTestApp: Sendable {
+struct SessionTestApp: Sendable {
     let client: any TestClientProtocol
     let db: any Database
     let logger: Logger
@@ -65,16 +65,16 @@ struct StaleCookieTestApp: Sendable {
 }
 
 /// The `Set-Cookie` values in a response that are for the session cookie.
-private func sessionSetCookies(_ response: TestResponse) -> [String] {
+func sessionSetCookies(_ response: TestResponse) -> [String] {
     response.headers[values: .setCookie].filter { $0.hasPrefix("\(SessionConfiguration.cookieName)=") }
 }
 
 /// - Parameter sessionMiddleware: Pass `false` to leave `SessionMiddleware`
 ///   out, as an app that installed the two in the wrong order effectively
 ///   does.
-private func withStaleCookieApp(
+func withSessionApp(
     sessionMiddleware: Bool = true,
-    _ testBody: @Sendable (StaleCookieTestApp) async throws -> Void
+    _ testBody: @Sendable (SessionTestApp) async throws -> Void
 ) async throws {
     var mutableLogger = Logger(label: "hb-auth-stale-cookie-tests")
     mutableLogger.logLevel = .critical
@@ -123,7 +123,7 @@ private func withStaleCookieApp(
 
     do {
         try await app.test(.router) { client in
-            try await testBody(StaleCookieTestApp(client: client, db: db, logger: logger))
+            try await testBody(SessionTestApp(client: client, db: db, logger: logger))
         }
     } catch {
         try? await fluent.shutdown()
@@ -139,7 +139,7 @@ struct StaleSessionCookieTests {
 
     @Test("It does not block sign-in")
     func signInIsNotBlocked() async throws {
-        try await withStaleCookieApp { app in
+        try await withSessionApp { app in
             let response = try await app.post("/auth/begin-login", headers: app.cookieHeader("no-such-session"))
             #expect(response.status == .ok)
             #expect(try await PasskeyChallenge.query(on: app.db).count() == 1)
@@ -148,7 +148,7 @@ struct StaleSessionCookieTests {
 
     @Test("It does not block registration")
     func registrationIsNotBlocked() async throws {
-        try await withStaleCookieApp { app in
+        try await withSessionApp { app in
             let invitation = try await InvitationService(db: app.db, logger: app.logger).createInvitation()
             let response = try await app.post(
                 "/auth/begin-registration",
@@ -160,7 +160,7 @@ struct StaleSessionCookieTests {
 
     @Test("An expired session's cookie does not block sign-in either")
     func expiredSessionIsNotBlocked() async throws {
-        try await withStaleCookieApp { app in
+        try await withSessionApp { app in
             let session = try await app.storeSession(expiresIn: -60)
             let response = try await app.post("/auth/begin-login", headers: app.cookieHeader(session.token))
             #expect(response.status == .ok)
@@ -169,7 +169,7 @@ struct StaleSessionCookieTests {
 
     @Test("A whole sign-in works, and its new session cookie is the only one set")
     func signInKeepsItsNewCookie() async throws {
-        try await withStaleCookieApp { app in
+        try await withSessionApp { app in
             let passkeys = PasskeyTestApp(client: app.client, db: app.db, logger: app.logger)
             let authenticator = SoftwareAuthenticator()
             try await passkeys.storeCredential(id: authenticator.credentialID, cosePublicKey: authenticator.cosePublicKey)
@@ -203,7 +203,7 @@ struct StaleSessionCookieTests {
     /// the meantime.
     @Test("The response leaves the browser's cookie alone", arguments: [HTTPRequest.Method.get, .post])
     func cookieIsNotExpired(method: HTTPRequest.Method) async throws {
-        try await withStaleCookieApp { app in
+        try await withSessionApp { app in
             let response = try await app.client.execute(
                 uri: "/seen", method: method, headers: app.cookieHeader("no-such-session"))
             #expect(response.status == .ok)
@@ -217,7 +217,7 @@ struct StaleSessionCookieTests {
 
     @Test("Handlers do not see it, and still see the request's other cookies")
     func handlersDoNotSeeIt() async throws {
-        try await withStaleCookieApp { app in
+        try await withSessionApp { app in
             let name = SessionConfiguration.cookieName
             let response = try await app.client.execute(
                 uri: "/seen", method: .post,
@@ -232,7 +232,7 @@ struct StaleSessionCookieTests {
 
     @Test("It is removed when it arrives in a Cookie header of its own")
     func separateCookieHeaders() async throws {
-        try await withStaleCookieApp { app in
+        try await withSessionApp { app in
             var headers: HTTPFields = [.cookie: "theme=dark"]
             headers.append(HTTPField(name: .cookie, value: "\(SessionConfiguration.cookieName)=no-such-session"))
             let response = try await app.client.execute(uri: "/seen", method: .post, headers: headers)
@@ -242,7 +242,7 @@ struct StaleSessionCookieTests {
 
     @Test("A session masquerading as a user who no longer exists does not block sign-in")
     func masqueradeTargetGone() async throws {
-        try await withStaleCookieApp { app in
+        try await withSessionApp { app in
             let session = try await app.storeSession(expiresIn: 3600)
             session.masqueradeUserID = UUID()
             session.realUserID = session.userID
@@ -258,7 +258,7 @@ struct StaleSessionCookieTests {
 
     @Test("A cookie whose name only starts with the session cookie's name is left alone")
     func similarNamesAreKept() async throws {
-        try await withStaleCookieApp { app in
+        try await withSessionApp { app in
             let name = SessionConfiguration.cookieName
             let response = try await app.client.execute(
                 uri: "/seen", method: .post,
@@ -273,7 +273,7 @@ struct LiveSessionCookieTests {
 
     @Test("It is passed on untouched and is not expired")
     func cookieIsKept() async throws {
-        try await withStaleCookieApp { app in
+        try await withSessionApp { app in
             let session = try await app.storeSession(expiresIn: 3600)
             let response = try await app.client.execute(
                 uri: "/seen", method: .get, headers: app.cookieHeader(session.token))
@@ -290,7 +290,7 @@ struct LiveSessionCookieTests {
         "It is the one used when a dead cookie arrives with it, in either order",
         arguments: [true, false])
     func deadCookieDoesNotHideIt(deadFirst: Bool) async throws {
-        try await withStaleCookieApp { app in
+        try await withSessionApp { app in
             let name = SessionConfiguration.cookieName
             let session = try await app.storeSession(expiresIn: 3600)
             let pairs = ["\(name)=no-such-session", "\(name)=\(session.token)"]
@@ -311,7 +311,7 @@ struct LiveSessionCookieTests {
 
     @Test("The first of two live sessions is the one used")
     func firstLiveSessionWins() async throws {
-        try await withStaleCookieApp { app in
+        try await withSessionApp { app in
             let name = SessionConfiguration.cookieName
             let first = try await app.storeSession(expiresIn: 3600)
             let second = try await app.storeSession(expiresIn: 3600)
@@ -329,7 +329,7 @@ struct LiveSessionCookieTests {
 
     @Test("A POST without its CSRF token is still refused")
     func csrfIsStillEnforced() async throws {
-        try await withStaleCookieApp { app in
+        try await withSessionApp { app in
             let session = try await app.storeSession(expiresIn: 3600)
             let refused = try await app.post("/seen", headers: app.cookieHeader(session.token))
             #expect(refused.status == .forbidden)
@@ -351,7 +351,7 @@ struct CSRFWithoutSessionMiddlewareTests {
     /// not a CSRF check that has silently switched itself off.
     @Test("A POST carrying a session cookie is refused")
     func failsClosed() async throws {
-        try await withStaleCookieApp(sessionMiddleware: false) { app in
+        try await withSessionApp(sessionMiddleware: false) { app in
             let session = try await app.storeSession(expiresIn: 3600)
             for token in [session.token, "no-such-session"] {
                 let response = try await app.post("/seen", headers: app.cookieHeader(token))
