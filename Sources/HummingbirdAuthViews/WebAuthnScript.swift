@@ -46,6 +46,18 @@ public enum WebAuthnScript {
             }
         }
 
+        // The message a failed response carries, or the fallback when it
+        // carries none. Hummingbird sends {"error":{"message":"..."}}.
+        async function errorMessageFrom(response, fallback) {
+            var text = await response.text().catch(function() { return ''; });
+            try {
+                var data = JSON.parse(text);
+                return (data.error && data.error.message) || data.message || data.reason || fallback;
+            } catch (e) {
+                return fallback;
+            }
+        }
+
         function getAuthPrefix(element) {
             var container = element.closest('[data-auth-prefix]');
             return (container && container.dataset.authPrefix) || '/auth';
@@ -65,7 +77,7 @@ public enum WebAuthnScript {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' }
                 });
-                if (!beginResponse.ok) throw new Error('Failed to start authentication');
+                if (!beginResponse.ok) throw new Error(await errorMessageFrom(beginResponse, 'Failed to start authentication'));
                 var beginData = await beginResponse.json();
                 var publicKeyOptions = beginData.publicKey;
                 var challengeBase64 = beginData.challengeBase64;
@@ -113,15 +125,7 @@ public enum WebAuthnScript {
                     })
                 });
 
-                if (!finishResponse.ok) {
-                    var errorText = await finishResponse.text().catch(function() { return ''; });
-                    var errorMessage = 'Authentication failed';
-                    try {
-                        var errorData = JSON.parse(errorText);
-                        errorMessage = errorData.message || errorData.reason || errorMessage;
-                    } catch (e) {}
-                    throw new Error(errorMessage);
-                }
+                if (!finishResponse.ok) throw new Error(await errorMessageFrom(finishResponse, 'Authentication failed'));
 
                 var finishData = await finishResponse.json();
                 window.location.href = finishData.redirectTo || '/';
@@ -161,15 +165,7 @@ public enum WebAuthnScript {
                         invitationToken: invitationToken
                     })
                 });
-                if (!beginResponse.ok) {
-                    var errorText = await beginResponse.text().catch(function() { return ''; });
-                    var errorMessage = 'Failed to start registration';
-                    try {
-                        var errorData = JSON.parse(errorText);
-                        errorMessage = errorData.message || errorData.reason || errorMessage;
-                    } catch (e) {}
-                    throw new Error(errorMessage);
-                }
+                if (!beginResponse.ok) throw new Error(await errorMessageFrom(beginResponse, 'Failed to start registration'));
                 var beginData = await beginResponse.json();
                 var publicKeyOptions = beginData.publicKey;
                 var challengeBase64 = beginData.challengeBase64;
@@ -209,15 +205,7 @@ public enum WebAuthnScript {
                     })
                 });
 
-                if (!finishResponse.ok) {
-                    var errorText = await finishResponse.text().catch(function() { return ''; });
-                    var errorMessage = 'Registration failed';
-                    try {
-                        var errorData = JSON.parse(errorText);
-                        errorMessage = errorData.message || errorData.reason || errorMessage;
-                    } catch (e) {}
-                    throw new Error(errorMessage);
-                }
+                if (!finishResponse.ok) throw new Error(await errorMessageFrom(finishResponse, 'Registration failed'));
 
                 var finishData = await finishResponse.json();
                 window.location.href = finishData.redirectTo || '/';
